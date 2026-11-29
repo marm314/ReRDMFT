@@ -56,6 +56,8 @@ struct FullOptSettings {
   bool enabled = false;
   // FUNCTIONAL_INIT CORE: the functional stage starts from the core-Hamiltonian orbitals (output labels only).
   bool core_start = false;
+  // GNOF_FROZEN_DYNAMIC (Input): carried here because this struct is already the Input -> PNOF report channel.
+  bool gnof_frozen_dynamic = false;
   // PCCD_AMPLITUDE_GUESS (ZERO | MP2 | PNOF): starting t-amplitudes of a pCCD run without restart amplitudes.
   std::string pccd_amplitude_guess = "ZERO";
   // READ_OCCUPANCIES with FUNCTIONAL PCCD: OCC.in's window occupations; non-empty = the starting t, z are built from them

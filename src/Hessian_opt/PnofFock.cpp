@@ -71,10 +71,11 @@ PnofFullTwoRdm buildPnofFullTwoRdm(PnofFunctional functional,
       if (same_subspace) {
         const bool involves_principal = geminals[a].is_principal || geminals[b].is_principal;
         pi = pnofPiIntra(n_a, n_b, involves_principal);
-      } else if (functional == PnofFunctional::kGnof) {
+      } else if (pnofIsGnofFamily(functional)) {
         pi = pnofPiInterGnof(n_a, n_b, principal_occ.at(geminals[a].subspace_id),
                               principal_occ.at(geminals[b].subspace_id), geminals[a].is_principal,
-                              geminals[b].is_principal);
+                              geminals[b].is_principal, functional == PnofFunctional::kGnofm,
+                              geminals[a].frozen_no_dynamic || geminals[b].frozen_no_dynamic);
       } else {
         pi = pnofPiInter(functional, n_a, n_b);
       }

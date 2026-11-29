@@ -118,7 +118,8 @@ Examples: `examples/casscf_lih.inp`, `casscf_lih_dissociated_core.inp`, `casscf_
 
 | Keyword | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `FUNCTIONAL` | string | *(none)* | JK-only (`SD`, `MULLER`/`MBB`, `CA`, `RHFB`, `CGA`, `ML`, `MLSIC`, `GU`, `POWER`), PNOF (`PNOF5`, `PNOF7`, `PNOF7S`, `GNOF`) or `PCCD`. Unset skips the RDMFT step. |
+| `FUNCTIONAL` | string | *(none)* | JK-only (`SD`, `MULLER`/`MBB`, `CA`, `RHFB`, `CGA`, `ML`, `MLSIC`, `GU`, `POWER`), PNOF (`PNOF5`, `PNOF7`, `PNOF7S`, `GNOF`, `GNOFM`) or `PCCD`. Unset skips the RDMFT step. |
+| `GNOF_FROZEN_DYNAMIC` | bool | `FALSE` | `GNOF`/`GNOFM`: `FALSE` excludes frozen pairs from the dynamic inter-pair coupling, as PyNOF does; `TRUE` is the older behavior. |
 | `FUNCTIONAL_INIT` | string | `SCF` | Starting orbitals of the functional stage: converged `SCF` orbitals, or `CORE` (eigenvectors of the one-electron Hamiltonian; the SCF still runs and reports its energy). |
 | `OCCUPATION_INIT` | string | `PROPORTIONAL` | JK-only initial occupations: `PROPORTIONAL` or `FERMI_DIRAC`. |
 | `TEMPERATURE` | double | `1000` K | Smearing for `FERMI_DIRAC`. |
@@ -242,11 +243,11 @@ Examples: `examples/water_muller.inp`, `examples/co-sto-3g_muller.inp`,
 
 ## PNOF functionals
 
-`PNOF5`/`PNOF7`/`PNOF7S`/`GNOF` (`Occ_opt/PNOFs.h`): occupied and unoccupied
+`PNOF5`/`PNOF7`/`PNOF7S`/`GNOF`/`GNOFM` (`Occ_opt/PNOFs.h`): occupied and unoccupied
 pairs are partitioned into `PNOF_SUBSPACES` coupling subspaces, each with one
 principal pair and `PNOF_COUPLING - 1` unoccupied pairs, and occupations are
 optimized from a feasible gamma-angle guess (`SQP_PNOF_OCC` selects L-BFGS or SQP;
-both agree when converged). `GNOF`'s inter-subspace coupling needs a
+both agree when converged). `GNOFM` is GNOF plus the static coupling between principal pairs of different subspaces (Lew-Yee/del Campo/Piris, arXiv:2411.18493). `GNOF`/`GNOFM`'s inter-subspace coupling needs a
 finite-difference Hessian for SQP; the others are analytic. The default
 (`1` subspace, coupling `2`) converges cleanly; larger settings may hit the
 iteration cap at a correct point, so cross-check with the other `SQP_PNOF_OCC`.

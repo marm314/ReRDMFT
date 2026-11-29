@@ -16,6 +16,7 @@ BASIS co-6-31g.gbs
 C4_SPINOR TRUE
 SCF_DIRECT_4C FALSE  # preserve this example's pre-existing SCF path (SCF_DIRECT_4C now defaults TRUE for plain C4_SPINOR runs)
 FUNCTIONAL GNOF
+GNOF_FROZEN_DYNAMIC TRUE  # old frozen-pair GNOF behavior (default is FALSE, as in PyNOF); keeps the reference numbers
 PNOF_SUBSPACES 3
 PNOF_COUPLING 2
 FULL_OPTIMIZATION TRUE

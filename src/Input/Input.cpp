@@ -233,6 +233,8 @@ void Input::read(const std::string& filename) {
         throw std::runtime_error("line " + std::to_string(line_number) +
                                   ": MIXING must be in (0, 1]");
       }
+    } else if (keyword == "GNOF_FROZEN_DYNAMIC") {
+      gnof_frozen_dynamic_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "DIIS") {
       diis_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "DIIS_SIZE") {
@@ -324,13 +326,13 @@ void Input::read(const std::string& filename) {
       static const std::vector<std::string> kKnownFunctionals = {
           "SD",    "MBB",   "BBC2",     "CA",    "RHFB",   "CGA",   "ML",
           "MLSIC", "GU",    "POWER",    "MULLER_AS",
-          "PNOF5", "PNOF7", "PNOF7S", "GNOF", "PCCD"};
+          "PNOF5", "PNOF7", "PNOF7S", "GNOF", "GNOFM", "PCCD"};
       if (std::find(kKnownFunctionals.begin(), kKnownFunctionals.end(), upper) ==
           kKnownFunctionals.end()) {
         throw std::runtime_error("line " + std::to_string(line_number) +
                                   ": unrecognized FUNCTIONAL '" + token +
                                   "' (expected one of SD, MBB (or MULLER), BBC2, CA, RHFB, CGA, ML, "
-                                  "MLSIC, GU, POWER, MULLER_AS, PNOF5, PNOF7, PNOF7S, GNOF, "
+                                  "MLSIC, GU, POWER, MULLER_AS, PNOF5, PNOF7, PNOF7S, GNOF, GNOFM, "
                                   "PCCD)");
       }
       functional_ = upper;
@@ -888,6 +890,7 @@ void Input::print(std::ostream& out) const {
   line("CC_DIIS_SIZE") << cc_diis_size_ << "\n";
   line("CC_LEVEL_SHIFT") << cc_level_shift_ << "\n";
   line("MIXING") << mixing_ << "\n";
+  line("GNOF_FROZEN_DYNAMIC") << flag(gnof_frozen_dynamic_) << "\n";
   line("DIIS") << flag(diis_) << "\n";
   line("DIIS_SIZE") << diis_size_ << "\n";
   line("MAX_ITERATIONS") << max_iterations_ << "\n";

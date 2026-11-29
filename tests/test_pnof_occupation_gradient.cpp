@@ -32,7 +32,8 @@ struct Rng {
   }
 };
 
-void run(PnofFunctional functional, const std::string& name, bool relativistic) {
+void run(PnofFunctional functional, const std::string& name, bool relativistic,
+         double n_electrons = 4.0, bool frozen_dynamic = true) {
   // Closed-shell spin-orbitals from 8 real spatial orbitals, interleaved (2k = alpha_k, 2k+1 =
   // beta_k, pair_of = i^1): h and <ab|cd> are spin-diagonal (spin(a)=spin(c), spin(b)=spin(d))
   // with real 8-fold-symmetric spatial integrals (pq|rs) = sum_L V_L(pq) V_L(rs), physics
@@ -55,8 +56,8 @@ void run(PnofFunctional functional, const std::string& name, bool relativistic) 
 
   std::vector<std::size_t> pair_of(n);
   for (std::size_t p = 0; p < n; ++p) pair_of[p] = p ^ 1;
-  const auto table = buildOrbitalSubspaces(pair_of, n, 4.0, 2, 3);
-  const auto geminals = buildPnofGeminals(table);
+  const auto table = buildOrbitalSubspaces(pair_of, n, n_electrons, 2, 3);
+  const auto geminals = buildPnofGeminals(table, frozen_dynamic);
   const std::size_t n_core = table.frozen_occupied.size();
 
   for (double principal : {0.5, 0.9, 0.9972, 0.99999}) {
@@ -103,6 +104,13 @@ int main() {
     run(PnofFunctional::kPnof7, "PNOF7", rel);
     run(PnofFunctional::kPnof7s, "PNOF7S", rel);
     run(PnofFunctional::kGnof, "GNOF", rel);
+    run(PnofFunctional::kGnofm, "GNOFM", rel);
+    // One frozen pair (6 electrons, 2 subspaces of 3) with GNOF_FROZEN_DYNAMIC TRUE / FALSE.
+    for (bool fd : {true, false}) {
+      const std::string tag = std::string(" 1 frozen pair, GNOF_FROZEN_DYNAMIC ") + (fd ? "TRUE" : "FALSE");
+      run(PnofFunctional::kGnof, "GNOF" + tag, rel, 6.0, fd);
+      run(PnofFunctional::kGnofm, "GNOFM" + tag, rel, 6.0, fd);
+    }
   }
   std::cout << "\n" << g_checks - g_failures << " / " << g_checks << " checks passed\n";
   return g_failures == 0 ? 0 : 1;

@@ -91,6 +91,7 @@ double pnofPiInterD1(PnofFunctional functional, double n_i, double n_j) {
     case PnofFunctional::kPnof7s:
       return -4.0 * n_j * h_j * (h_i - n_i);
     case PnofFunctional::kGnof:
+    case PnofFunctional::kGnofm:
       throw std::runtime_error(
           "pnofPiInterD1: GNOF needs pnofPiInterGnofPartials, not pnofPiInterD1");
   }
@@ -106,10 +107,22 @@ double pnofPiInterD1(PnofFunctional functional, double n_i, double n_j) {
 // exponential factor only; the sqrt(n_i*n_j*h_i*h_j) term never
 // references n_principal_i at all, so contributes nothing to *f2).
 void pnofPiInterGnofPartials(double n_i, double n_j, double n_principal_i, double n_principal_j,
-                              bool i_is_principal, bool j_is_principal, double* f1, double* f2) {
-  if (i_is_principal && j_is_principal) {
+                              bool i_is_principal, bool j_is_principal, bool modified,
+                              bool dynamic_excluded, double* f1, double* f2) {
+  if (dynamic_excluded) {  // frozen (n=1) partner: only the static piece, which is 0 (Phi=0)
     *f1 = 0.0;
     *f2 = 0.0;
+    return;
+  }
+  if (i_is_principal && j_is_principal) {
+    *f2 = 0.0;
+    *f1 = 0.0;
+    if (modified) {
+      // GNOFm: Pi = -sqrt(n_i h_i n_j h_j); d/dn_i at fixed n_principal.
+      const double p = n_i * (1.0 - n_i);
+      const double q = n_j * (1.0 - n_j);
+      if (p > 0.0 && q > 0.0) *f1 = -(1.0 - 2.0 * n_i) * std::sqrt(q) / (2.0 * std::sqrt(p));
+    }
     return;
   }
   constexpr double kC2 = (0.02 * 1.4142135623730951) * (0.02 * 1.4142135623730951);
@@ -152,14 +165,15 @@ PnofFunctional parsePnofFunctional(const std::string& name) {
   if (upper == "PNOF7") return PnofFunctional::kPnof7;
   if (upper == "PNOF7S") return PnofFunctional::kPnof7s;
   if (upper == "GNOF") return PnofFunctional::kGnof;
+  if (upper == "GNOFM") return PnofFunctional::kGnofm;
   throw std::runtime_error("parsePnofFunctional: unrecognized functional name '" + name + "'");
 }
 
-std::vector<PnofGeminal> buildPnofGeminals(const OrbitalSubspaceTable& table) {
+std::vector<PnofGeminal> buildPnofGeminals(const OrbitalSubspaceTable& table, bool frozen_dynamic) {
   std::vector<PnofGeminal> geminals;
   std::size_t next_id = 0;
   for (const auto& pair : table.frozen_occupied) {
-    geminals.push_back(PnofGeminal{pair[0], pair[1], next_id, true});
+    geminals.push_back(PnofGeminal{pair[0], pair[1], next_id, true, !frozen_dynamic});
     ++next_id;
   }
   for (const auto& subspace : table.subspaces) {
@@ -188,6 +202,7 @@ double pnofPiInter(PnofFunctional functional, double n_i, double n_j) {
     case PnofFunctional::kPnof7s:
       return -4.0 * n_i * n_j * h_i * h_j;
     case PnofFunctional::kGnof:
+    case PnofFunctional::kGnofm:
       throw std::runtime_error(
           "pnofPiInter: GNOF needs pnofPiInterGnof (its Pi^inter depends on each pair's OWN "
           "subspace-principal occupation, not just n_i,n_j)");
@@ -196,8 +211,12 @@ double pnofPiInter(PnofFunctional functional, double n_i, double n_j) {
 }
 
 double pnofPiInterGnof(double n_i, double n_j, double n_principal_i, double n_principal_j,
-                        bool i_is_principal, bool j_is_principal) {
-  if (i_is_principal && j_is_principal) return 0.0;
+                        bool i_is_principal, bool j_is_principal, bool modified,
+                        bool dynamic_excluded) {
+  if (dynamic_excluded) return 0.0;  // frozen (n=1) partner: static piece -Phi_i Phi_j = 0
+  if (i_is_principal && j_is_principal) {
+    return modified ? -std::sqrt(n_i * n_j * (1.0 - n_i) * (1.0 - n_j)) : 0.0;
+  }
   const double h_i = 1.0 - n_i;
   const double h_j = 1.0 - n_j;
   const double h_principal_i = 1.0 - n_principal_i;
@@ -253,10 +272,11 @@ PnofTwoRdm buildPnofTwoRdm(PnofFunctional functional, const std::vector<PnofGemi
       if (same_subspace) {
         const bool involves_principal = geminals[a].is_principal || geminals[b].is_principal;
         pi = pnofPiIntra(n_i, n_j, involves_principal);
-      } else if (functional == PnofFunctional::kGnof) {
+      } else if (pnofIsGnofFamily(functional)) {
         pi = pnofPiInterGnof(n_i, n_j, principal_occ.at(geminals[a].subspace_id),
                               principal_occ.at(geminals[b].subspace_id), geminals[a].is_principal,
-                              geminals[b].is_principal);
+                              geminals[b].is_principal, functional == PnofFunctional::kGnofm,
+                              geminals[a].frozen_no_dynamic || geminals[b].frozen_no_dynamic);
       } else {
         pi = pnofPiInter(functional, n_i, n_j);
       }
@@ -380,10 +400,11 @@ double pnofElectronicEnergyDirect(PnofFunctional functional, const Matrix<T>& h,
         energy += n_i * n_j * (2.0 * J_ij - K_ij - L_ij);
 
         double pi_inter;
-        if (functional == PnofFunctional::kGnof) {
+        if (pnofIsGnofFamily(functional)) {
           pi_inter = pnofPiInterGnof(n_i, n_j, principal_occ.at(ga.subspace_id),
                                       principal_occ.at(gb.subspace_id), ga.is_principal,
-                                      gb.is_principal);
+                                      gb.is_principal, functional == PnofFunctional::kGnofm,
+                                      ga.frozen_no_dynamic || gb.frozen_no_dynamic);
         } else {
           pi_inter = pnofPiInter(functional, n_i, n_j);
         }
@@ -429,6 +450,7 @@ double pnofPiInterD11(PnofFunctional functional, double n_i, double n_j) {
     case PnofFunctional::kPnof7s:
       return 8.0 * n_j * h_j;
     case PnofFunctional::kGnof:
+    case PnofFunctional::kGnofm:
       throw std::runtime_error("pnofPiInterD11: GNOF's analytic Hessian is not implemented -- "
                                 "use pnofOccupationHessianFD instead");
   }
@@ -451,6 +473,7 @@ double pnofPiInterD12(PnofFunctional functional, double n_i, double n_j) {
     case PnofFunctional::kPnof7s:
       return -4.0 * (h_i - n_i) * (h_j - n_j);
     case PnofFunctional::kGnof:
+    case PnofFunctional::kGnofm:
       throw std::runtime_error("pnofPiInterD12: GNOF's analytic Hessian is not implemented -- "
                                 "use pnofOccupationHessianFD instead");
   }
@@ -528,14 +551,18 @@ std::vector<double> pnofOccupationGradient(PnofFunctional functional, const Matr
         grad[a] += 2.0 * (2.0 * n_b * J_ab - n_b * K_ab - (relativistic ? n_b * L_ab : 0.0));
         grad[b] += 2.0 * (2.0 * n_a * J_ab - n_a * K_ab - (relativistic ? n_a * L_ab : 0.0));
 
-        if (functional == PnofFunctional::kGnof) {
+        if (pnofIsGnofFamily(functional)) {
           const double n_pa = principal_occ.at(geminals[a].subspace_id);
           const double n_pb = principal_occ.at(geminals[b].subspace_id);
           double f1_a = 0.0, f2_a = 0.0, f1_b = 0.0, f2_b = 0.0;
           pnofPiInterGnofPartials(n_a, n_b, n_pa, n_pb, geminals[a].is_principal,
-                                   geminals[b].is_principal, &f1_a, &f2_a);
+                                   geminals[b].is_principal, functional == PnofFunctional::kGnofm,
+                                   geminals[a].frozen_no_dynamic || geminals[b].frozen_no_dynamic,
+                                   &f1_a, &f2_a);
           pnofPiInterGnofPartials(n_b, n_a, n_pb, n_pa, geminals[b].is_principal,
-                                   geminals[a].is_principal, &f1_b, &f2_b);
+                                   geminals[a].is_principal, functional == PnofFunctional::kGnofm,
+                                   geminals[a].frozen_no_dynamic || geminals[b].frozen_no_dynamic,
+                                   &f1_b, &f2_b);
           grad[a] += 2.0 * f1_a * contrib;
           grad[b] += 2.0 * f1_b * contrib;
           // "Via principal" chain-rule contributions, for EVERY geminal
@@ -565,7 +592,7 @@ Matrix<double> pnofOccupationHessian(PnofFunctional functional, const Matrix<T>&
                                       const std::vector<double>& occupations,
                                       const std::vector<PnofGeminal>& geminals,
                                       bool relativistic) {
-  if (functional == PnofFunctional::kGnof) {
+  if (pnofIsGnofFamily(functional)) {
     throw std::runtime_error(
         "pnofOccupationHessian: GNOF's analytic Hessian is not implemented (its Pi^inter "
         "cross-subspace coupling makes it substantially more involved than PNOF5/7/7s) -- use "

@@ -14,6 +14,7 @@ NELEC 10
 BASIS water-sto-3g.gbs
 X2C TRUE
 FUNCTIONAL GNOF
+GNOF_FROZEN_DYNAMIC TRUE  # old frozen-pair GNOF behavior (default is FALSE, as in PyNOF); keeps the reference numbers
 PNOF_COUPLING 2
 USE_RI FALSE  # preserve this example's pre-existing dense/Cholesky path (USE_RI now defaults TRUE)
 

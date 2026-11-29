@@ -228,6 +228,10 @@ class Input {
   // F P S - S P F in the AO basis -- instead of the linear density mixing (MIXING is then
   // ignored). DIIS FALSE selects the linear density mixing with weight MIXING.
   bool diis() const { return diis_; }
+  // Optional; defaults to FALSE when GNOF_FROZEN_DYNAMIC is absent. FUNCTIONAL GNOF/GNOFM only: FALSE leaves the frozen
+  // (n=1) pairs out of GNOF's dynamic inter-pair coupling, so a frozen pair couples to the others only through n_i n_j
+  // (paper Eq. 29 / PyNOF); TRUE keeps them in the coupling with the virtual pairs (this code's behavior before 2026-11-29).
+  bool gnof_frozen_dynamic() const { return gnof_frozen_dynamic_; }
   // Optional; defaults to 5 when DIIS_SIZE is absent. Number of (error, Fock) pairs DIIS keeps.
   // Must be at least 2. Only used with DIIS TRUE.
   int diis_size() const { return diis_size_; }
@@ -724,6 +728,7 @@ class Input {
   double cc_level_shift_ = 0.0;
   double mixing_ = 0.4;
   bool diis_ = true;
+  bool gnof_frozen_dynamic_ = false;
   int diis_size_ = 5;
   int max_iterations_ = 100;
   double energy_tolerance_ = 1e-8;

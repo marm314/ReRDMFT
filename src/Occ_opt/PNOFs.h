@@ -17,9 +17,19 @@ namespace rerdmft {
 // reconstruction of SciPost Chem. 1, 004 (2022)). This file implements
 // the ENERGY expression (doc/rel_pnofs.tex Eq. 36, `eq:E64`) only;
 // orbital-rotation gradient/Hessian support is a separate, later task.
-enum class PnofFunctional { kPnof5, kPnof7, kPnof7s, kGnof };
+enum class PnofFunctional { kPnof5, kPnof7, kPnof7s, kGnof, kGnofm };
 
-// Case-insensitive: "PNOF5", "PNOF7", "PNOF7S", "GNOF". Throws
+// GNOF and GNOFm (Lew-Yee/del Campo/Piris, arXiv:2411.18493 SI Sec. I.2) share every
+// piece of Pi^inter except one block: GNOFm adds the static coupling -sqrt(n_i n_j h_i h_j)
+// between two PRINCIPAL (strongly occupied) geminals of DIFFERENT subspaces, which GNOF
+// sets to 0. (The paper's 1/2 -> 1 change is on the principal x SINGLY-occupied block, which
+// exists only for open shells; closed-shell spin-compensated runs never have it. Cross-checked
+// against PyNOF's GNOFm branch, CJCKD8 ista=1: ck12 gets +phi(x)phi over all pairs.)
+inline bool pnofIsGnofFamily(PnofFunctional f) {
+  return f == PnofFunctional::kGnof || f == PnofFunctional::kGnofm;
+}
+
+// Case-insensitive: "PNOF5", "PNOF7", "PNOF7S", "GNOF", "GNOFM". Throws
 // std::runtime_error otherwise.
 PnofFunctional parsePnofFunctional(const std::string& name);
 
@@ -41,6 +51,9 @@ struct PnofGeminal {
   std::size_t ibar;
   std::size_t subspace_id;
   bool is_principal;
+  // GNOF_FROZEN_DYNAMIC FALSE: this frozen (n=1) pair is left out of GNOF's dynamic coupling
+  // (paper Eq. 29 / PyNOF sum it over the ACTIVE strongly occupied orbitals only).
+  bool frozen_no_dynamic = false;
 };
 
 // Builds the full geminal list from an OrbitalSubspaceTable: one entry
@@ -52,7 +65,9 @@ struct PnofGeminal {
 // any frozen_occupied pair). Subspace ids are only ever compared for
 // equality (same subspace or not, see buildPnofTwoRdm below), never
 // interpreted numerically.
-std::vector<PnofGeminal> buildPnofGeminals(const OrbitalSubspaceTable& table);
+// `frozen_dynamic` = Input's GNOF_FROZEN_DYNAMIC: false marks every frozen pair `frozen_no_dynamic`.
+std::vector<PnofGeminal> buildPnofGeminals(const OrbitalSubspaceTable& table,
+                                            bool frozen_dynamic = false);
 
 // Pi^intra_ij (doc/rel_pnofs.tex Eq. 10, `eq:Pi-intra`): common to all
 // four functionals, used for two DISTINCT geminals i,j WITHIN the same
@@ -83,7 +98,8 @@ double pnofPiInter(PnofFunctional functional, double n_i, double n_j);
 // non-principal, coupled-virtual pair of its subspace). `i_is_principal`/
 // `j_is_principal` select the piecewise branch.
 double pnofPiInterGnof(double n_i, double n_j, double n_principal_i, double n_principal_j,
-                        bool i_is_principal, bool j_is_principal);
+                        bool i_is_principal, bool j_is_principal, bool modified = false,
+                        bool dynamic_excluded = false);
 
 // The four Eq.-36 2-RDM coefficient "matrices" (doc/rel_pnofs.tex,
 // Gaunt-free per the project's own convention -- J^G/K^G/L^G are simply

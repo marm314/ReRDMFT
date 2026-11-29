@@ -942,7 +942,8 @@ std::string buildFullHessianReport(const std::string& label, const rerdmft::Matr
 // buildFunctionalReport's own JK_only-only path (Occ_opt/JK_only.h).
 bool isPnofFunctionalName(const std::string& functional_name) {
   return functional_name == "PNOF5" || functional_name == "PNOF7" ||
-         functional_name == "PNOF7S" || functional_name == "GNOF";
+         functional_name == "PNOF7S" || functional_name == "GNOF" ||
+         functional_name == "GNOFM";
 }
 
 // True for FUNCTIONAL PCCD -- needs buildPccdFunctionalReport instead (see its own comment).
@@ -1035,6 +1036,7 @@ inline rerdmft::FullOptSettings fullOptSettings(const rerdmft::Input& input) {
   rerdmft::FullOptSettings settings;
   settings.enabled = input.full_optimization();
   settings.core_start = input.core_start();
+  settings.gnof_frozen_dynamic = input.gnof_frozen_dynamic();
   settings.pccd_amplitude_guess = input.pccd_amplitude_guess();
   settings.max_macro_iterations = input.max_macro_iterations();
   settings.energy_tolerance = input.macro_energy_tolerance();
@@ -1909,7 +1911,7 @@ std::string buildPnofFunctionalReport(const std::string& label, const rerdmft::M
 
   const auto table =
       rerdmft::buildOrbitalSubspaces(pair_of, n_active, n_electrons, pnof_subspaces, pnof_coupling);
-  auto geminals = rerdmft::buildPnofGeminals(table);
+  auto geminals = rerdmft::buildPnofGeminals(table, full_opt.gnof_frozen_dynamic);
   for (auto& g : geminals) {
     const std::size_t q_i = g.i;
     const std::size_t q_ibar = g.ibar;
@@ -2135,7 +2137,7 @@ std::string buildPnofFunctionalReport(const std::string& label, const rerdmft::M
     };
     const rerdmft::SqpHessianFn hessian_fn = [&](const std::vector<double>& x) {
       const auto full_hess =
-          (functional == rerdmft::PnofFunctional::kGnof)
+          rerdmft::pnofIsGnofFamily(functional)
               // Step kept BELOW kOccupationEpsilon so a variable sitting
               // exactly at the box boundary (common near convergence)
               // never gets finite-differenced outside the valid [0,1]

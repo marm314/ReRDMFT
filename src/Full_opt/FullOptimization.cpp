@@ -943,7 +943,7 @@ RdmftModel<T, Eri> makePnofModel(PnofFunctional functional, std::vector<PnofGemi
         return std::vector<double>(g.begin() + static_cast<std::ptrdiff_t>(n_core), g.end());
       };
       const SqpHessianFn hessian_fn = [&](const std::vector<double>& x) {
-        const auto full = (functional == PnofFunctional::kGnof)
+        const auto full = pnofIsGnofFamily(functional)
                               ? pnofOccupationHessianFD(functional, h, eri, embed(x), geminals,
                                                          relativistic, 0.1 * kOccupationEpsilon)
                               : pnofOccupationHessian(functional, h, eri, embed(x), geminals, relativistic);
