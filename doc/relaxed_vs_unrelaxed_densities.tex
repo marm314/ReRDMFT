@@ -1,0 +1,185 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb}
+\usepackage[margin=1in]{geometry}
+
+\newcommand{\bR}{\mathbf R}
+\newcommand{\dd}[2]{\frac{d #1}{d #2}}
+\newcommand{\pd}[2]{\frac{\partial #1}{\partial #2}}
+\newcommand{\Z}{\mathbf Z}
+
+\title{Relaxed versus Unrelaxed Densities:\\ the Z-vector and Orbital-Optimized Coupled Cluster}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Scope}
+
+These notes explain why an energy gradient needs an orbital-response
+contribution, how the Z-vector (Handy--Schaefer) trick evaluates it with a single
+linear solve, and why that contribution vanishes in orbital-optimized coupled
+cluster (OO-CC). They also record what the present UCCSD $\gamma,\Gamma$ output
+does and does not provide for orbital optimization and geometry optimization.
+
+\section{Two sources of geometry dependence}
+
+Let $E(\bR,\boldsymbol\kappa)$ be the energy for nuclear geometry $\bR$ and orbitals
+$C(\boldsymbol\kappa)=C_0\,e^{\boldsymbol\kappa}$, where $\boldsymbol\kappa$ are the
+non-redundant rotation parameters. The orbitals at geometry $\bR$ are
+$\boldsymbol\kappa(\bR)$ (the HF solution, or the OO solution). Then
+\begin{equation}
+\dd{E}{R}=\pd{E}{R}\Big|_{\kappa}
+ +\sum_{pq}\pd{E}{\kappa_{pq}}\,\dd{\kappa_{pq}}{R}
+ \equiv \pd{E}{R}\Big|_{\kappa}+\mathbf g^{T}\,\dd{\boldsymbol\kappa}{R},
+\qquad
+\mathbf g\equiv\pd{E}{\boldsymbol\kappa}.
+\label{eq:total}
+\end{equation}
+The first term is the \emph{unrelaxed} gradient: the contraction of the
+unrelaxed $\gamma,\Gamma$ with derivative integrals (and the overlap-derivative
+term). The second term is the \emph{orbital response}.
+
+\begin{itemize}
+\item If $E$ is stationary in the orbitals, $\mathbf g=0$ and the response term
+      vanishes. This holds for the HF energy with HF orbitals, and for the
+      OO-CC energy with OO orbitals.
+\item Standard CCSD uses HF orbitals, which are optimal for $E_{\rm HF}$ and not
+      for $E_{\rm CC}$. Then $\mathbf g=\partial E_{\rm CC}/\partial\boldsymbol\kappa\neq0$
+      and the response term is present.
+\end{itemize}
+
+\section{The orbital response by brute force}
+
+The orbitals obey a stationarity condition, e.g.\ for HF
+$\mathbf g_{\rm HF}(\bR,\boldsymbol\kappa(\bR))=0$ for all $\bR$. Differentiating,
+\begin{equation}
+\mathbf A\,\dd{\boldsymbol\kappa}{R}+\mathbf B^{R}=0
+\quad\Longrightarrow\quad
+\dd{\boldsymbol\kappa}{R}=-\mathbf A^{-1}\mathbf B^{R},
+\label{eq:cphf}
+\end{equation}
+with
+\[
+\mathbf A=\pd{\mathbf g_{\rm HF}}{\boldsymbol\kappa}\ \ (\text{the HF orbital Hessian}),
+\qquad
+\mathbf B^{R}=\pd{\mathbf g_{\rm HF}}{R}\Big|_{\kappa}.
+\]
+Eq.~\eqref{eq:cphf} is the coupled-perturbed HF (CPHF) equation. Inserting it in
+Eq.~\eqref{eq:total}, the response term is
+\begin{equation}
+\mathbf g^{T}\dd{\boldsymbol\kappa}{R}
+=-\mathbf g^{T}\mathbf A^{-1}\mathbf B^{R}
+=\mathbf g^{T}\,\mathbf A^{-1}\,(-\mathbf B^{R}).
+\label{eq:lhs}
+\end{equation}
+Evaluating it as written requires $\mathbf A^{-1}\mathbf B^{R}$ for every nuclear
+coordinate $R$: $3N_{\rm atoms}$ linear solves, since $\mathbf B^{R}$ depends on $R$.
+
+\section{The Z-vector trick}
+
+The vector $\mathbf g$ does not depend on $R$. Define $\Z$ by a \emph{single}
+linear solve,
+\begin{equation}
+\mathbf A\,\Z=-\mathbf g,\qquad \Z=-\mathbf A^{-1}\mathbf g .
+\label{eq:zdef}
+\end{equation}
+\paragraph{Step 1 (transpose).}
+\[
+\Z^{T}=-\mathbf g^{T}\,(\mathbf A^{-1})^{T}.
+\]
+\paragraph{Step 2 (symmetry of $\mathbf A$).}
+$\mathbf A$ is a Hessian, so $\mathbf A^{T}=\mathbf A$ and
+$(\mathbf A^{-1})^{T}=\mathbf A^{-1}$. Hence
+\[
+\Z^{T}=-\mathbf g^{T}\mathbf A^{-1}.
+\]
+\paragraph{Step 3 (contract with $\mathbf B^{R}$).}
+\[
+\Z^{T}\mathbf B^{R}=-\mathbf g^{T}\mathbf A^{-1}\mathbf B^{R},
+\]
+which is exactly Eq.~\eqref{eq:lhs}. Therefore
+\begin{equation}
+\mathbf g^{T}\mathbf A^{-1}(-\mathbf B^{R})=\Z^{T}\mathbf B^{R}.
+\end{equation}
+The inverse now acts on $\mathbf g$ (one solve) instead of on $\mathbf B^{R}$
+($3N_{\rm atoms}$ solves). Each coordinate then costs one dot product with
+$\mathbf B^{R}$. This is the adjoint (reverse-mode) trick: one backward solve
+replaces many forward ones.
+
+\paragraph{Complex orbitals.}
+$\mathbf A$ is Hermitian, not symmetric. Transposes become conjugate transposes,
+and $\Z$ is defined with $\mathbf A^{\dagger}$; the argument is unchanged.
+$\mathbf A$ is never stored: Eq.~\eqref{eq:zdef} is solved iteratively
+(conjugate gradient or similar) from products $\mathbf A\mathbf v$.
+
+\section{Relaxed and unrelaxed densities}
+
+The orbital-response term of Eq.~\eqref{eq:total}, $\Z^{T}\mathbf B^{R}$, has the
+form of a derivative-integral contraction with an extra one-particle density
+whose entries are the Z-vector amplitudes (plus the corresponding generalized-Fock
+contribution to the overlap term). Adding it to the CC one-particle density
+gives the \emph{relaxed} density; the CC density without it is the
+\emph{unrelaxed} density. Thus
+\begin{center}
+\begin{tabular}{ll}
+unrelaxed gradient & $\gamma,\Gamma$ with derivative integrals, no $\Z$\\
+relaxed gradient   & unrelaxed $+\ \Z^{T}\mathbf B^{R}$ (equivalently the relaxed density)
+\end{tabular}
+\end{center}
+Only the relaxed gradient is the true derivative of the CC energy when the
+orbitals are not stationary for it. Relaxed properties (dipole, $\rho(\mathbf r)$ as
+a response density) likewise need $\Z$.
+
+\section{OO-CC: the Z-vector vanishes}
+
+In OO-CC the orbitals are chosen to make the CC Lagrangian
+$\mathcal L(\mathbf t,\boldsymbol\lambda,\boldsymbol\kappa)$ stationary in $\mathbf t$,
+$\boldsymbol\lambda$ \emph{and} $\boldsymbol\kappa$. Then $\mathbf g=0$, so
+Eq.~\eqref{eq:zdef} has a zero right-hand side, $\Z=0$, and relaxed $=$ unrelaxed.
+The gradient is the (non-Hermitian) $\gamma,\Gamma$ contracted with derivative
+integrals plus the overlap-derivative term $-\mathbf S^{R}\!\cdot\!\mathbf F$, with
+$\mathbf F$ the generalized Fock matrix. The price is that the orbitals are
+optimized inside every energy evaluation (extra macro-iterations), whereas
+standard CCSD pays one extra linear solve at the end.
+
+\paragraph{When ``no Z-vector'' fails.}
+\begin{enumerate}
+\item \textbf{Incomplete rotation space.} $\mathbf g$ must vanish for every
+      rotation that changes $\mathcal L$. With frozen core, core--active and
+      core--virtual rotations are not redundant and must be optimized;
+      occupied--occupied and virtual--virtual rotations may be omitted only when
+      $\mathcal L$ is invariant under them (true for full CCSD).
+\item \textbf{4C no-pair.} Positive/negative-energy mixing is not optimized, so
+      $\mathcal L$ is not stationary in those rotations, and the geometry
+      dependence of the positive-energy projector adds a response term not
+      covered by the OO-CC argument.
+\item \textbf{RI/Cholesky.} Derivatives of the fitting metric and three-index
+      integrals must be included; stationarity does not remove them.
+\item \textbf{Hermitization.} $\gamma,\Gamma$ must be the exact non-Hermitian
+      Lambda densities. Hermitizing (as PySCF does) preserves the energy but
+      changes the orbital gradient to that of a different functional.
+\item \textbf{Convergence.} The orbital gradient must be well below the gradient
+      tolerance; any remainder is a missing response term.
+\end{enumerate}
+
+\section{Status of the present UCCSD densities}
+
+The written $\gamma,\Gamma$ (Section~9 of \texttt{uccsd.tex}) satisfy
+$E=\mathbf h\!\cdot\!\gamma+\tfrac14\,\mathbf g\!\cdot\!\Gamma$ to $\sim10^{-9}$ for
+NON\_REL, X2C and 4C with RI, dense and Cholesky integrals; they are the
+\emph{unrelaxed} $\Lambda$-CCSD densities.
+\begin{itemize}
+\item \textbf{Energy, $\rho(\mathbf r)$, expectation values at fixed orbitals:} valid.
+\item \textbf{Orbital optimization (OO-CC):} the orbital gradient is the
+      antisymmetric part of the generalized Fock matrix built from $\gamma,\Gamma$,
+      i.e.\ the same structure as the PNOF GenFock; no Z-vector is needed. A
+      fixed-density orbital Hessian is only a quasi-Newton approximation, since
+      the exact Hessian includes the response of $\mathbf t,\boldsymbol\lambda$
+      to the rotation.
+\item \textbf{Geometry optimization with HF orbitals:} needs the Z-vector and
+      derivative integrals (neither implemented). With OO-CC orbitals it needs
+      only the derivative integrals and the overlap term.
+\end{itemize}
+
+\end{document}
