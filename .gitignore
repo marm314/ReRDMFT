@@ -16,3 +16,7 @@ __pycache__/
 *.json.sig
 graphify-out/20*/
 graphify-out/
+
+# LaTeX build files
+*.aux
+*.log
