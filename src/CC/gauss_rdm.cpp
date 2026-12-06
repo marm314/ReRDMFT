@@ -405,7 +405,7 @@ GaussRdmResult writeGaussRdm(const CartesianSpinors& spinors, const Matrix<Gauss
 }
 
 GaussRdmResult writeGaussDm1(const CartesianSpinors& spinors, const Matrix<GaussScalar>& gamma1, std::size_t n,
-                             const std::string& dm1_path, const GaussRdmSettings& settings) {
+                             const std::string& dm1_path, const GaussRdmSettings& settings, bool write_basis) {
   GaussRdmResult result;
   const bool normalize = !settings.unnormalized_primitives;
   const bool has_small = !spinors.small_basis.empty();
@@ -428,6 +428,15 @@ GaussRdmResult writeGaussDm1(const CartesianSpinors& spinors, const Matrix<Gauss
   if (has_small) {
     comps[1].push_back(makeComponent(1, sectors[1], spinors.small_alpha, n, normalize));
     comps[1].push_back(makeComponent(1, sectors[1], spinors.small_beta, n, normalize));
+  }
+  if (write_basis) {
+    std::FILE* fb = std::fopen(settings.basis_path.c_str(), "w");
+    if (fb == nullptr) throw std::runtime_error("gauss_rdm: cannot open " + settings.basis_path + " for writing");
+    std::fprintf(fb, "# Z  \t X_A \t Y_A \t Z_A \t Exp \t Quant(nx,ny,nz)\n");
+    for (std::size_t s = 0; s < n_sec; ++s)
+      for (const Prim& p : sectors[s].prims)
+        std::fprintf(fb, "%3d\t%.15e\t%.15e\t%.15e\t%.15e\t%d\t%d\t%d\n", p.z, p.x, p.y, p.zc, p.alpha, p.lx, p.ly, p.lz);
+    std::fclose(fb);
   }
   FortranRecords w1(dm1_path);
   for (std::size_t s = 0; s < n_sec; ++s) {

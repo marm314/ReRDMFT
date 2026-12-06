@@ -27,6 +27,7 @@ struct CcRdmSettings {
   double level_shift = 0.0;
   double threshold = 1e-10;  // matrix elements with |value| below this are not written
   std::string dm1_path, dm2_path;
+  bool write_2rdm = false;  // CC_RDM_2RDM: also write the 2-RDM files (MO and Gaussian basis); FALSE = 1-RDM only
   const CartesianSpinors* gauss = nullptr;  // when set, the density matrices are also written in the Gaussian primitive basis
   GaussRdmSettings gauss_settings;
   // Called with the converged 1-RDM gamma_pq = <a_p^+ a_q> over the output spinors (the order of the density matrix files)
@@ -49,6 +50,7 @@ struct CcRdmResult {
   int lambda_iterations = 0;
   std::size_t n_dm1 = 0, n_dm2 = 0;  // records written (excluding the terminating zero record)
   double trace_dm1 = 0.0;            // sum_p gamma_pp (the number of electrons)
+  bool have_2rdm_energy = false;     // the 2-RDM elements were visited (written or streamed): trace_dm2/e_elec_rdm are meaningful
   double e_elec_rdm = 0.0;           // sum h gamma + 1/2 sum <pq|rs> Gamma, from the elements actually written (no nuclear repulsion)
   double e_elec_cc = 0.0;            // Re(E_0 + E_c) of the converged amplitudes
   double e_total_rdm = 0.0;          // e_elec_rdm + nuclear repulsion (= reference_total_energy - E_0)
@@ -71,9 +73,11 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
 inline void printCcEnergyDecomposition(std::ostream& log, const CcRdmResult& rdm, double total_energy) {
   const double exact = 0.5 * rdm.n_electrons * (rdm.n_electrons - 1.0);
   printEnergyComponents(log, 2, rdm.e_onebody, total_energy - rdm.e_onebody - rdm.nuclear_repulsion, rdm.nuclear_repulsion);
-  printEnergyLine(log, 2, "Tr(2-RDM)", 0.5 * rdm.trace_dm2, "");
-  printEnergyLine(log, 2, "exact N(N-1)/2", exact, "");
-  printScientificLine(log, 2, "Tr(2-RDM) - exact", 0.5 * rdm.trace_dm2 - exact);
+  if (rdm.have_2rdm_energy) {
+    printEnergyLine(log, 2, "Tr(2-RDM)", 0.5 * rdm.trace_dm2, "");
+    printEnergyLine(log, 2, "exact N(N-1)/2", exact, "");
+    printScientificLine(log, 2, "Tr(2-RDM) - exact", 0.5 * rdm.trace_dm2 - exact);
+  }
   log << std::fixed << std::setprecision(10);
 }
 

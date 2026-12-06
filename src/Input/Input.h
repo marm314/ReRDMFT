@@ -199,6 +199,8 @@ class Input {
   // (int32 p, q[, r, s], float64 re, im), 1-based indices in Kramers-pair order, p<q and r<s for the 2-RDM, terminated by an
   // all-zero record.
   bool cc_rdm() const { return cc_rdm_; }
+  // Optional; defaults to FALSE. With CC_RDM TRUE, also compute and write the 2-RDM (<input>_MO.dm2, _GAU.dm2); FALSE = 1-RDM only.
+  bool cc_rdm_2rdm() const { return cc_rdm_2rdm_; }
   // Optional; defaults to 1e-10. Density-matrix elements with a smaller absolute value are not written.
   double cc_rdm_threshold() const { return cc_rdm_threshold_; }
   // Optional; defaults to TRUE. With CC_RDM TRUE, also write the densities in the basis of the Gaussian primitives
@@ -720,6 +722,7 @@ class Input {
   bool casscf_ci_stagnation_ = false;
   int casscf_ci_keep_ = 4;
   bool cc_rdm_ = false;
+  bool cc_rdm_2rdm_ = false;
   double cc_rdm_threshold_ = 1e-10;
   bool cc_rdm_gaussian_ = true;
   double cc_rdm_maxmem_ = 4.0;

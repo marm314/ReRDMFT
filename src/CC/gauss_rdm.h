@@ -63,10 +63,10 @@ using GammaSlabFn = std::function<void(std::size_t p, GaussScalar* out)>;
 GaussRdmResult writeGaussRdm(const CartesianSpinors& spinors, const Matrix<GaussScalar>& gamma1, std::size_t n_spinors,
                              const GammaSlabFn& slab, const GaussRdmSettings& settings, std::ostream& log);
 
-// Only the 1-RDM: writes `dm1_path` (same format and primitive ordering as writeGaussRdm, whose .basis file it matches) for the
+// Only the 1-RDM: writes `dm1_path` (and, with write_basis, settings.basis_path) (same format and primitive ordering as writeGaussRdm, whose .basis file it matches) for the
 // 1-RDM gamma1; returns the number of records and sum gamma S in result.n_dm1 / trace_dm1.
 GaussRdmResult writeGaussDm1(const CartesianSpinors& spinors, const Matrix<GaussScalar>& gamma1, std::size_t n_spinors,
-                             const std::string& dm1_path, const GaussRdmSettings& settings);
+                             const std::string& dm1_path, const GaussRdmSettings& settings, bool write_basis = true);
 
 }  // namespace rerdmft
 

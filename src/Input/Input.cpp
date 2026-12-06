@@ -195,6 +195,8 @@ void Input::read(const std::string& filename) {
       }
     } else if (keyword == "CC_RDM") {
       cc_rdm_ = parseBool(iss, line_number, keyword);
+    } else if (keyword == "CC_RDM_2RDM") {
+      cc_rdm_2rdm_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "CC_RDM_THRESHOLD") {
       cc_rdm_threshold_ = parseDouble(iss, line_number, keyword);
       if (!(cc_rdm_threshold_ >= 0.0)) {
@@ -885,6 +887,7 @@ void Input::print(std::ostream& out) const {
   line("CASSCF_CI_STAGNATION") << flag(casscf_ci_stagnation_) << "\n";
   line("CASSCF_CI_KEEP") << casscf_ci_keep_ << "\n";
   line("CC_RDM") << flag(cc_rdm_) << "\n";
+  line("CC_RDM_2RDM") << flag(cc_rdm_2rdm_) << "\n";
   line("CC_RDM_THRESHOLD") << cc_rdm_threshold_ << "\n";
   line("CC_RDM_GAUSSIAN") << flag(cc_rdm_gaussian_) << "\n";
   line("CC_RDM_MAXMEM") << cc_rdm_maxmem_ << "\n";

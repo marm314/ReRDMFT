@@ -2696,6 +2696,7 @@ void runUccsdStage(const std::string& label, const rerdmft::Input& input, const 
   rdm.threshold = input.cc_rdm_threshold();
   rdm.dm1_path = base + "_MO.dm1";
   rdm.dm2_path = base + "_MO.dm2";
+  rdm.write_2rdm = input.cc_rdm_2rdm();
   if (input.aimpac() && gauss != nullptr) {
     rdm.on_gamma1 = [&input, &input_path, &method_tag, gauss](const rerdmft::Matrix<std::complex<double>>& g1, double e_total,
                                                               std::ostream& os) {

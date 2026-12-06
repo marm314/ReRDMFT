@@ -103,7 +103,8 @@ Examples: `examples/casscf_lih.inp`, `casscf_lih_dissociated_core.inp`, `casscf_
 | Keyword | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `UCCSD` | bool | `FALSE` | Complex spin-orbital CCSD (`src/CC`, `doc/uccsd.tex`) on the SCF reference; 4C correlates positive-energy spinors only. |
-| `CC_RDM` | bool | `FALSE` | Solve Lambda; write `<input>_MO.dm1/.dm2` and `<input>_GAU.*` (see `doc/uccsd.tex`, `examples/lih_uccsd_rdm.inp`). |
+| `CC_RDM` | bool | `FALSE` | Solve Lambda; write `<input>_MO.dm1` and `<input>_GAU.*` (plus `.dm2` with `CC_RDM_2RDM`) (see `doc/uccsd.tex`, `examples/lih_uccsd_rdm.inp`). |
+| `CC_RDM_2RDM` | bool | `FALSE` | Also compute and write the 2-RDM (`_MO.dm2`, `_GAU.dm2`); `FALSE` = 1-RDM only (with `CC_RELAXED_1RDM` the elements are still streamed, not stored, for the Z-vector). |
 | `CC_RDM_GAUSSIAN` | bool | `TRUE` | Also write the `_GAU` files. |
 | `CC_RDM_MAXMEM` | float | `4` | Memory (GB) for the transform to primitives. |
 | `CC_RDM_CNORM1` | bool | `FALSE` | Put primitive normalization into the 2-RDM (`$CNORM1`). |

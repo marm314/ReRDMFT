@@ -534,7 +534,10 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
   log << "  1-RDM written to " << settings.dm1_path << " (" << result.n_dm1 << " elements), trace = " << std::fixed << std::setprecision(10)
       << result.trace_dm1 << "\n";
 
-  // ---- 2-RDM blocks ----
+  // ---- 2-RDM blocks (only when the 2-RDM is written, or streamed for the generalized Fock of the Z-vector) ----
+  const bool need_2rdm = settings.write_2rdm || settings.relaxed_1rdm;
+  std::map<std::string, Tensor> dblock;
+  if (need_2rdm) {
   for (const EqDef& def : kGamma2A) env[def.name] = evalTerms(def.terms, env);
   env["goovv"] = conjugated(evalTerms(kGoovv, env));
   env["goooo"] = evalTerms(kGoooo, env);
@@ -551,7 +554,6 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
   }
   for (const char* big : {"wvvvo", "wovoo", "wovvo", "woooo", "ovvv"}) env.erase(big);
 
-  std::map<std::string, Tensor> dblock;
   for (const DBlockDef& def : kDBlocks) {
     if (std::string(def.name) == "dvvvv") continue;  // streamed below
     Tensor x;
@@ -579,6 +581,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
     dblock[def.name] = std::move(x);
   }
   for (const char* g : {"goovv", "gooov", "goooo", "govvo", "govvv"}) env.erase(g);
+  }  // need_2rdm
 
   // R-block lookup by the (virtual=0 / occupied=1) character of its four indices
   const auto typeCode = [](const char* s) {
@@ -625,16 +628,16 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
 
   // ---- sizes for the integral-slab energy check ----
   Idx glob_list(glob.begin(), glob.end());
-  ints.prepareSlabs(glob_list);
-  std::vector<cplx> islab(n_out * n_out * n_out);
+  if (need_2rdm) ints.prepareSlabs(glob_list);
+  std::vector<cplx> islab(need_2rdm ? n_out * n_out * n_out : 0);
   cplx e2{};
   cplx e2cat[3][3] = {};
   double tr2 = 0.0;
 
   // ---- all-virtual block: Gamma_{pqrs} = conj d'^{vvvv}_{p r q s}, d' streamed one first index at a time ----
-  const Tensor& taub = env.at("taub");
   Tensor dslab({v, v, v});
   const auto buildDvvvvSlab = [&](std::size_t a) {
+    const Tensor& taub = env.at("taub");
     const Tensor tau_a = cc::takeAxis(taub, 2, a);  // [i][j][c]
     const Tensor M1 = einsum("ijc,ijbd->cbd", tau_a, env.at("l2"), 0.125);
     const Tensor M2 = einsum("ijbd,ijc->bdc", taub, cc::takeAxis(env.at("l2"), 2, a), 0.125);
@@ -649,12 +652,13 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
   const bool debug_rdm = std::getenv("RERDMFT_CC_RDM_DEBUG") != nullptr;
   std::unique_ptr<CcGeneralizedFock> gfock;
   if (settings.relaxed_1rdm) gfock = std::make_unique<CcGeneralizedFock>(cls, debug_rdm);
-  RecordWriter w2(settings.dm2_path);
+  std::unique_ptr<RecordWriter> w2;
+  if (settings.write_2rdm) w2 = std::make_unique<RecordWriter>(settings.dm2_path);
   struct Rec {
     std::int32_t idx[4];
     double re, im;
   };
-  for (std::size_t p = 0; p < n_out; ++p) {
+  for (std::size_t p = 0; need_2rdm && p < n_out; ++p) {
     ints.slab(glob[p], glob_list, islab.data());  // <p q | r s> over the output spinors
     if (cls[p] == 0) buildDvvvvSlab(loc[p]);
     std::vector<Rec> recs;
@@ -687,9 +691,10 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
             else val = gammaElement(p, q, r, s);
             if (p == r && q == s) tr2_mine += 2.0 * val.real();  // sum_pq Gamma_pqpq = 2 sum_{p<q} Gamma_pqpq
             if (std::abs(val) < thr) continue;
-            mine.push_back({{static_cast<std::int32_t>(p + 1), static_cast<std::int32_t>(q + 1), static_cast<std::int32_t>(r + 1),
-                             static_cast<std::int32_t>(s + 1)},
-                            val.real(), val.imag()});
+            if (settings.write_2rdm)
+              mine.push_back({{static_cast<std::int32_t>(p + 1), static_cast<std::int32_t>(q + 1), static_cast<std::int32_t>(r + 1),
+                               static_cast<std::int32_t>(s + 1)},
+                              val.real(), val.imag()});
             const cplx anti = islab[(q * n_out + r) * n_out + s] - islab[(q * n_out + s) * n_out + r];  // <pq||rs>
             e2_mine += anti * val;
             cat_mine[(cls[p] != 0) + (cls[q] != 0)][(cls[r] != 0) + (cls[s] != 0)] += anti * val;
@@ -705,15 +710,16 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
       for (int a = 0; a < 3; ++a)
         for (int b = 0; b < 3; ++b) e2cat[a][b] += pt.cat_mine[a][b];
     }
-    for (const Rec& rc : recs) w2.put(rc.idx, 4, rc.re, rc.im);
+    for (const Rec& rc : recs) w2->put(rc.idx, 4, rc.re, rc.im);
     result.n_dm2 += recs.size();
     e2 += e2_local;
   }
-  {
+  if (w2) {
     const std::int32_t zero[4] = {0, 0, 0, 0};
-    w2.put(zero, 4, 0.0, 0.0);
-    w2.close();
+    w2->put(zero, 4, 0.0, 0.0);
+    w2->close();
   }
+  result.have_2rdm_energy = need_2rdm;
   result.e_elec_rdm = (e1 + e2).real();
   result.trace_dm2 = tr2;
   if (debug_rdm) {
@@ -741,21 +747,25 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
     result.e_elec_cc = e0.real() + amps.e_corr;
     e0_ref = e0.real();
   }
-  log << "  2-RDM written to " << settings.dm2_path << " (" << result.n_dm2 << " elements with p<q, r<s)\n";
+  if (settings.write_2rdm) log << "  2-RDM written to " << settings.dm2_path << " (" << result.n_dm2 << " elements with p<q, r<s)\n";
+  else log << "  2-RDM not written (CC_RDM_2RDM FALSE)" << (need_2rdm ? "; its elements are only streamed for the Z-vector generalized Fock" : "") << "\n";
   printEnergyLine(log, 2, "E_0 (reference determinant)", e0_ref);
   printEnergyLine(log, 2, "E_c (correlation)", amps.e_corr);
   printEnergyLine(log, 2, "One-body part", e1.real());
-  printEnergyLine(log, 2, "Two-body part", e2.real());
   result.nuclear_repulsion = settings.reference_total_energy - e0_ref;
-  result.e_total_rdm = result.e_elec_rdm + result.nuclear_repulsion;
-  printEnergyLine(log, 2, "Trace of the 2-RDM", result.trace_dm2, "");
-  printEnergyLine(log, 2, "N(N-1)", static_cast<double>(n_occ_all) * (static_cast<double>(n_occ_all) - 1.0), "");
-  printEnergyLine(log, 2, "Total energy (density matrices)", result.e_total_rdm);
-  log << "  Energy from the density matrices (elements written, threshold " << std::scientific << std::setprecision(1) << thr << "):\n"
-      << std::defaultfloat << std::setprecision(6);
-  printEnergyLine(log, 4, "Electronic energy", result.e_elec_rdm);
-  printEnergyLine(log, 4, "E_0 + E_c", result.e_elec_cc);
-  printScientificLine(log, 4, "Difference", result.e_elec_rdm - result.e_elec_cc, " Hartree");
+  if (need_2rdm) {
+    printEnergyLine(log, 2, "Two-body part", e2.real());
+    result.e_total_rdm = result.e_elec_rdm + result.nuclear_repulsion;
+    printEnergyLine(log, 2, "Trace of the 2-RDM", result.trace_dm2, "");
+    printEnergyLine(log, 2, "N(N-1)", static_cast<double>(n_occ_all) * (static_cast<double>(n_occ_all) - 1.0), "");
+    printEnergyLine(log, 2, "Total energy (density matrices)", result.e_total_rdm);
+    log << "  Energy from the density matrices (elements " << (settings.write_2rdm ? "written" : "of the 1-RDM and the streamed 2-RDM")
+        << ", threshold " << std::scientific << std::setprecision(1) << thr << "):\n"
+        << std::defaultfloat << std::setprecision(6);
+    printEnergyLine(log, 4, "Electronic energy", result.e_elec_rdm);
+    printEnergyLine(log, 4, "E_0 + E_c", result.e_elec_cc);
+    printScientificLine(log, 4, "Difference", result.e_elec_rdm - result.e_elec_cc, " Hartree");
+  }
   log << "  CC_RDM (molecular basis) total time " << std::fixed << std::setprecision(1) << elapsed() << " s\n";
 
   // ---- orbital-relaxed 1-RDM (Z-vector) ----
@@ -808,7 +818,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
       }
       if (settings.gauss != nullptr && !settings.relaxed_gauss_dm1_path.empty()) {
         try {
-          const GaussRdmResult gr = writeGaussDm1(*settings.gauss, zr.gamma, n_out, settings.relaxed_gauss_dm1_path, settings.gauss_settings);
+          const GaussRdmResult gr = writeGaussDm1(*settings.gauss, zr.gamma, n_out, settings.relaxed_gauss_dm1_path, settings.gauss_settings, false);
           log << "  relaxed 1-RDM (Gaussian primitives) written to " << settings.relaxed_gauss_dm1_path << " (" << gr.n_dm1
               << " elements), sum gamma S = " << std::fixed << std::setprecision(10) << gr.trace_dm1 << "\n";
         } catch (const std::exception& ex) {
@@ -860,6 +870,17 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
           }
       }
     };
+    if (!settings.write_2rdm) {
+      try {
+        const GaussRdmResult gr = writeGaussDm1(*settings.gauss, g1, n_out, settings.gauss_settings.dm1_path, settings.gauss_settings);
+        log << "  Gaussian primitives: " << gr.n_primitives << " (Large " << gr.n_primitives_large << ", Small " << gr.n_primitives - gr.n_primitives_large << ")\n";
+        log << "  basis written to " << settings.gauss_settings.basis_path << "\n";
+        log << "  1-RDM written to " << settings.gauss_settings.dm1_path << " (" << gr.n_dm1 << " elements), sum gamma S = " << std::fixed
+            << std::setprecision(10) << gr.trace_dm1 << " (N = " << n_occ_all << ")\n";
+      } catch (const std::exception& ex) {
+        log << "  CC_RDM (Gaussian basis) FAILED: " << ex.what() << "\n";
+      }
+    } else
     try {
       const GaussRdmResult gr = writeGaussRdm(*settings.gauss, g1, n_out, fill_slab, settings.gauss_settings, log);
       log << "  Gaussian primitives: " << gr.n_primitives << " (Large " << gr.n_primitives_large << ", Small " << gr.n_primitives - gr.n_primitives_large << ")\n";
