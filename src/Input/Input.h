@@ -209,6 +209,9 @@ class Input {
   // Optional; defaults to FALSE. TRUE: the Gaussian-basis 2-RDM contains the normalization of the primitives (RHO2_OPS: $CNORM1);
   // FALSE: normalized primitives (the RHO2_OPS default, which multiplies by the normalization itself).
   bool cc_rdm_cnorm1() const { return cc_rdm_cnorm1_; }
+  // Optional; defaults to FALSE; requires CC_RDM. Also solve the Z-vector equation (orbital response of the HF reference) and write the
+  // orbital-relaxed 1-RDM: <input>_relaxed_MO.dm1, <input>_relaxed_GAU.dm1 (and the AIMPAC WFN of that density with AIMPAC).
+  bool cc_relaxed_1rdm() const { return cc_relaxed_1rdm_; }
   // Optional; defaults to 100. Maximum number of UCCSD amplitude iterations.
   int cc_max_iterations() const { return cc_max_iterations_; }
   // Optional; defaults to 1e-8. UCCSD convergence threshold on the correlation-energy change; the amplitude-vector
@@ -721,6 +724,7 @@ class Input {
   bool cc_rdm_gaussian_ = true;
   double cc_rdm_maxmem_ = 4.0;
   bool cc_rdm_cnorm1_ = false;
+  bool cc_relaxed_1rdm_ = false;
   int cc_frozen_core_ = 0;
   int cc_max_iterations_ = 100;
   double cc_convergence_ = 1e-8;

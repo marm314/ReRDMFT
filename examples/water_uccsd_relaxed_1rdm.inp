@@ -1,0 +1,28 @@
+# Example ReRDMFT input file: water, cc-pVDZ, NON_RELATIVISTIC UCCSD with the Lambda densities (CC_RDM) and the orbital-relaxed
+# one-particle density (CC_RELAXED_1RDM: one Z-vector solve, the CPHF equation with the orbital gradient of the CC Lagrangian as
+# right-hand side; frozen-core/active rotations included). Written next to this file:
+#   water_uccsd_relaxed_1rdm_MO.dm1/.dm2            unrelaxed Lambda densities (molecular basis)
+#   water_uccsd_relaxed_1rdm_relaxed_MO.dm1         relaxed 1-RDM (molecular basis, same record layout as the unrelaxed one)
+#   water_uccsd_relaxed_1rdm_GAU.basis/.dm1/.dm2    Gaussian-primitive files; _relaxed_GAU.dm1 = relaxed 1-RDM on the same primitives
+#   uccsd_water_uccsd_relaxed_1rdm_nonrel_relaxed.wfn   AIMPAC WFN of the relaxed density (AIMPAC TRUE), next to the unrelaxed ..._nonrel.wfn
+# The relaxed density is the derivative of the CCSD energy with respect to a one-electron perturbation (dipole, rho(r) response);
+# the 2-RDM (intracules, V_ee) stays the unrelaxed Lambda one. Validated against the finite-field PySCF CCSD dipole:
+#   python3 check_relaxed_1rdm_pyscf.py water_uccsd_relaxed_1rdm "O 0 0 0; H 0 0.757 0.586; H 0 -0.757 0.586" cc-pvdz 1 \
+#       water_uccsd_relaxed_1rdm_GAU.dm1 water_uccsd_relaxed_1rdm_relaxed_GAU.dm1
+# (relaxed: <z> = 1.44834439 vs finite field 1.44834439; unrelaxed 1.45019195). Needs memory for two (n_occ n_vir)^2 kernels (CC_RDM_MAXMEM).
+NELEC 10
+BASIS water-cc-pvdz.gbs
+NON_RELATIVISTIC TRUE
+CARTESIAN FALSE
+USE_RI FALSE
+UCCSD TRUE
+CC_FROZEN_CORE 2
+CC_RDM TRUE
+CC_RELAXED_1RDM TRUE
+AIMPAC TRUE
+
+GEOMETRY
+O   0.000000   0.000000   0.000000
+H   0.000000   0.757000   0.586000
+H   0.000000  -0.757000   0.586000
+END

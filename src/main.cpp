@@ -2702,7 +2702,19 @@ void runUccsdStage(const std::string& label, const rerdmft::Input& input, const 
       writeCcAimpac(input, input_path, method_tag, *gauss, g1, e_total, os);
     };
   }
+  if (input.cc_relaxed_1rdm()) {
+    rdm.relaxed_1rdm = true;
+    rdm.relaxed_dm1_path = base + "_relaxed_MO.dm1";
+    rdm.relaxed.max_memory_gb = input.cc_rdm_maxmem();
+    if (input.aimpac() && gauss != nullptr) {
+      rdm.on_gamma1_relaxed = [&input, &input_path, &method_tag, gauss](const rerdmft::Matrix<std::complex<double>>& g1, double e_total,
+                                                                        std::ostream& os) {
+        writeCcAimpac(input, input_path, method_tag + "_relaxed", *gauss, g1, e_total, os);
+      };
+    }
+  }
   if (gauss != nullptr && input.cc_rdm_gaussian()) {
+    if (input.cc_relaxed_1rdm()) rdm.relaxed_gauss_dm1_path = base + "_relaxed_GAU.dm1";
     rdm.gauss = gauss;
     rdm.gauss_settings.basis_path = base + "_GAU.basis";
     rdm.gauss_settings.dm1_path = base + "_GAU.dm1";

@@ -404,4 +404,55 @@ GaussRdmResult writeGaussRdm(const CartesianSpinors& spinors, const Matrix<Gauss
   return result;
 }
 
+GaussRdmResult writeGaussDm1(const CartesianSpinors& spinors, const Matrix<GaussScalar>& gamma1, std::size_t n,
+                             const std::string& dm1_path, const GaussRdmSettings& settings) {
+  GaussRdmResult result;
+  const bool normalize = !settings.unnormalized_primitives;
+  const bool has_small = !spinors.small_basis.empty();
+  std::vector<Sector> sectors;
+  sectors.push_back(buildSector(spinors.large_basis));
+  if (has_small) sectors.push_back(buildSector(spinors.small_basis));
+  const std::size_t n_sec = sectors.size();
+  std::vector<std::size_t> P(n_sec), first(n_sec);
+  std::size_t P_total = 0;
+  for (std::size_t s = 0; s < n_sec; ++s) {
+    P[s] = sectors[s].prims.size();
+    first[s] = P_total;
+    P_total += P[s];
+  }
+  result.n_primitives = P_total;
+  result.n_primitives_large = P[0];
+  std::vector<std::vector<Component>> comps(n_sec);
+  comps[0].push_back(makeComponent(0, sectors[0], spinors.large_alpha, n, normalize));
+  comps[0].push_back(makeComponent(0, sectors[0], spinors.large_beta, n, normalize));
+  if (has_small) {
+    comps[1].push_back(makeComponent(1, sectors[1], spinors.small_alpha, n, normalize));
+    comps[1].push_back(makeComponent(1, sectors[1], spinors.small_beta, n, normalize));
+  }
+  FortranRecords w1(dm1_path);
+  for (std::size_t s = 0; s < n_sec; ++s) {
+    std::vector<cplx> M(P[s] * P[s], cplx{});
+    for (const Component& c : comps[s]) {
+      std::vector<cplx> Z(P[s] * n);
+      gemm(CblasNoTrans, CblasNoTrans, P[s], n, n, 1.0, c.Cc.data(), n, gamma1.data(), n, 0.0, Z.data(), n);
+      gemm(CblasNoTrans, CblasTrans, P[s], P[s], n, 1.0, Z.data(), n, c.C.data(), n, 1.0, M.data(), P[s]);
+    }
+    for (std::size_t mu = 0; mu < P[s]; ++mu)
+      for (std::size_t la = 0; la <= mu; ++la) {
+        const double v = 0.5 * (M[mu * P[s] + la] + M[la * P[s] + mu]).real();
+        double sov = primitiveOverlap(sectors[s].prims[mu], sectors[s].prims[la]);
+        if (normalize) sov *= sectors[s].prims[mu].norm * sectors[s].prims[la].norm;
+        result.trace_dm1 += (mu == la ? 1.0 : 2.0) * v * sov;
+        if (std::abs(v) < settings.threshold) continue;
+        const std::int32_t idx[2] = {static_cast<std::int32_t>(first[s] + mu + 1), static_cast<std::int32_t>(first[s] + la + 1)};
+        w1.put(idx, 2, v);
+        ++result.n_dm1;
+      }
+  }
+  const std::int32_t zero[2] = {0, 0};
+  w1.put(zero, 2, 0.0);
+  w1.close();
+  return result;
+}
+
 }  // namespace rerdmft

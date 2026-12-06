@@ -156,9 +156,13 @@ standard CCSD pays one extra linear solve at the end.
       covered by the OO-CC argument.
 \item \textbf{RI/Cholesky.} Derivatives of the fitting metric and three-index
       integrals must be included; stationarity does not remove them.
-\item \textbf{Hermitization.} $\gamma,\Gamma$ must be the exact non-Hermitian
-      Lambda densities. Hermitizing (as PySCF does) preserves the energy but
-      changes the orbital gradient to that of a different functional.
+\item \textbf{Hermitization.} (Corrected.) For the \emph{first} derivative of the
+      real energy with respect to unitary orbital rotations only the Hermitian part
+      of $\gamma,\Gamma$ enters: the rotated integrals stay Hermitian, so the
+      anti-Hermitian part of the density contributes a purely imaginary term to
+      $\delta L$. The Hermitized densities (PySCF's, and the ones written here)
+      therefore give the exact orbital gradient and Z-vector right-hand side; it
+      matters only for second derivatives (orbital Hessian of OO-CC).
 \item \textbf{Convergence.} The orbital gradient must be well below the gradient
       tolerance; any remainder is a missing response term.
 \end{enumerate}
@@ -180,6 +184,27 @@ NON\_REL, X2C and 4C with RI, dense and Cholesky integrals; they are the
 \item \textbf{Geometry optimization with HF orbitals:} needs the Z-vector and
       derivative integrals (neither implemented). With OO-CC orbitals it needs
       only the derivative integrals and the overlap term.
+\item \textbf{Relaxed 1-RDM (implemented, \texttt{CC\_RELAXED\_1RDM}):}
+      \texttt{src/CC/z\_Uccsd.\{h,cpp\}}. With the generalized Fock matrix
+      $GF_{xy}=\sum_p h_{px}\gamma_{py}+\tfrac12\sum_{pqs}\Gamma_{pqys}\langle pq\|xs\rangle$
+      (accumulated from the stored 2-RDM elements while they are generated) and
+      $w_{xy}=GF_{xy}-\overline{GF_{yx}}$, the Z-vector equation is
+      $T z=-2\bar w_{ov}$, with the real-linear (Hermitian under
+      $\mathrm{Re}\sum\bar u v$) CPHF operator
+      $T(\kappa)_{ai}=(F_{vv}\kappa-\kappa F_{oo})_{ai}+\sum_{bj}\langle aj\|ib\rangle\kappa_{bj}+\langle ab\|ij\rangle\bar\kappa_{bj}$,
+      solved by preconditioned CG, and $\gamma^{\rm relaxed}_{ai}=\gamma_{ai}+\tfrac12\bar z_{ai}$,
+      $\gamma^{\rm relaxed}_{ia}=\gamma_{ia}+\tfrac12 z_{ai}$. With a frozen core the
+      core--active rotations obey the canonical condition
+      $\kappa_{ci}=-[V_{ci}+B(\kappa)_{ci}]/(\epsilon_c-\epsilon_i)$, adding the
+      block $\gamma^z_{ci}$ and the coupling $B^\dagger z_c$ to the right-hand side.
+      Validated for NON\_REL water/cc-pVDZ (full and frozen core) against the
+      exact finite-field PySCF CCSD dipole (HF reconverged in the field):
+      $<\!z\!>=1.44801016$ vs $1.44801016$ (full), $1.44834439$ vs $1.44834439$
+      (frozen core); the unrelaxed value is off by $2\times10^{-3}$. Orbital gradients of the
+      energy-invariant rotations vanish to $10^{-12}$ (a check of $GF$). X2C/4C run
+      (complex spinors, adjointness of $T$ to $10^{-14}$); 4C relaxes only within the
+      positive-energy space. The relaxed 2-RDM is not built (intracules and $V_{ee}$
+      use the unrelaxed $\Gamma$). Memory: two $(n_{occ}n_{vir})^2$ kernels.
 \end{itemize}
 
 \end{document}

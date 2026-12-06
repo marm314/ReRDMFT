@@ -107,12 +107,15 @@ Examples: `examples/casscf_lih.inp`, `casscf_lih_dissociated_core.inp`, `casscf_
 | `CC_RDM_GAUSSIAN` | bool | `TRUE` | Also write the `_GAU` files. |
 | `CC_RDM_MAXMEM` | float | `4` | Memory (GB) for the transform to primitives. |
 | `CC_RDM_CNORM1` | bool | `FALSE` | Put primitive normalization into the 2-RDM (`$CNORM1`). |
+| `CC_RELAXED_1RDM` | bool | `FALSE` | Also write the Z-vector orbital-relaxed 1-RDM (`_relaxed_MO.dm1`, `_relaxed_GAU.dm1`, relaxed WFN)\*; needs `CC_RDM` and memory for two (n_occ n_vir)² kernels (`examples/water_uccsd_relaxed_1rdm.inp`). |
 | `CC_RDM_THRESHOLD` | float | `1e-10` | Elements below this are not written. |
 | `CC_FROZEN_CORE` | int | `0` | Frozen occupied spinors (even). |
 | `CC_MAX_ITERATIONS` | int | `100` | Amplitude/Lambda iterations. |
 | `CC_CONVERGENCE` | float | `1e-8` | Energy-change threshold. |
 | `CC_DIIS_SIZE` | int | `8` | DIIS vectors (< 2 disables). |
 | `CC_LEVEL_SHIFT` | float | `0` | Denominator level shift (Hartree). |
+
+\* With `C4_SPINOR` only the positive-energy spinors are relaxed (no positive/negative-energy rotations).
 
 ### Functionals
 
@@ -172,6 +175,7 @@ Examples: `examples/casscf_lih.inp`, `casscf_lih_dissociated_core.inp`, `casscf_
 | `USE_RI` + `DEBUG`/`HESSIAN_MEAN_FIELD` | They need a dense tensor. |
 | `USE_RI` + explicit `SCF_DIRECT_4C` or `FUNCTIONAL_DIRECT_4C` | Mutually exclusive kernels. |
 | `CC_RDM` without `UCCSD` | Built from the UCCSD amplitudes. |
+| `CC_RELAXED_1RDM` without `CC_RDM` | Error: the relaxation adds the Z-vector response to the Lambda 1-RDM. |
 | `UCCSD` without an SCF method, or + `READ_RESTART` | Needs a fresh SCF reference. |
 | `CASSCF` without an SCF method, or + `FUNCTIONAL`/`UCCSD`/`FULL_OPTIMIZATION` | Exclusive with the other post-SCF stages. |
 | `CASSCF_4C_NEG` without `CASSCF` + `C4_SPINOR`, or + `CASCI` | The min-max stage follows an orbital-optimized no-pair CASSCF. |

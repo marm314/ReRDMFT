@@ -207,6 +207,8 @@ void Input::read(const std::string& filename) {
       if (!(cc_rdm_maxmem_ > 0.0)) throw std::runtime_error("line " + std::to_string(line_number) + ": CC_RDM_MAXMEM must be positive");
     } else if (keyword == "CC_RDM_CNORM1") {
       cc_rdm_cnorm1_ = parseBool(iss, line_number, keyword);
+    } else if (keyword == "CC_RELAXED_1RDM") {
+      cc_relaxed_1rdm_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "CC_FROZEN_CORE") {
       cc_frozen_core_ = parseInt(iss, line_number, keyword);
       if (cc_frozen_core_ < 0 || cc_frozen_core_ % 2 != 0) {
@@ -644,6 +646,9 @@ void Input::read(const std::string& filename) {
   if (cc_rdm_ && !uccsd_) {
     throw std::runtime_error("CC_RDM TRUE requires UCCSD TRUE (the density matrices are built from the UCCSD amplitudes)");
   }
+  if (cc_relaxed_1rdm_ && !cc_rdm_) {
+    throw std::runtime_error("CC_RELAXED_1RDM TRUE requires CC_RDM TRUE (the relaxation adds the Z-vector response to the Lambda 1-RDM)");
+  }
   if (pccd_amplitude_guess_ == "PNOF" && !read_restart_) {
     throw std::runtime_error("PCCD_AMPLITUDE_GUESS PNOF requires READ_RESTART TRUE (it builds t from the PNOF occupations of the restart file)");
   }
@@ -884,6 +889,7 @@ void Input::print(std::ostream& out) const {
   line("CC_RDM_GAUSSIAN") << flag(cc_rdm_gaussian_) << "\n";
   line("CC_RDM_MAXMEM") << cc_rdm_maxmem_ << "\n";
   line("CC_RDM_CNORM1") << flag(cc_rdm_cnorm1_) << "\n";
+  line("CC_RELAXED_1RDM") << flag(cc_relaxed_1rdm_) << "\n";
   line("CC_FROZEN_CORE") << cc_frozen_core_ << "\n";
   line("CC_MAX_ITERATIONS") << cc_max_iterations_ << "\n";
   line("CC_CONVERGENCE") << cc_convergence_ << "\n";

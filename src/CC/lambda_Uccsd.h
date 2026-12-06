@@ -12,6 +12,7 @@
 #include "OutputFormat.h"
 #include "Uccsd.h"
 #include "gauss_rdm.h"
+#include "z_Uccsd.h"
 
 namespace rerdmft {
 
@@ -31,6 +32,12 @@ struct CcRdmSettings {
   // Called with the converged 1-RDM gamma_pq = <a_p^+ a_q> over the output spinors (the order of the density matrix files)
   // and the CCSD total energy, once the molecular-basis files are written (main.cpp's AIMPAC WFN of the CC density).
   std::function<void(const Matrix<CcScalar>&, double, std::ostream&)> on_gamma1;
+  // CC_RELAXED_1RDM: also solve the Z-vector equation (CC/z_Uccsd.h) and write the orbital-relaxed 1-RDM to relaxed_dm1_path (and, with
+  // `gauss`, relaxed_gauss_dm1_path); on_gamma1_relaxed receives it like on_gamma1 receives the unrelaxed one.
+  bool relaxed_1rdm = false;
+  std::string relaxed_dm1_path, relaxed_gauss_dm1_path;
+  CcRelaxedSettings relaxed;
+  std::function<void(const Matrix<CcScalar>&, double, std::ostream&)> on_gamma1_relaxed;
   double reference_total_energy = 0.0;  // SCF total energy (E_0 + nuclear repulsion), to report the total energy from the densities
 };
 

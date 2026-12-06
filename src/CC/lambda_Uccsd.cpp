@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <iomanip>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 
@@ -645,6 +646,9 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
                                          std::conj(M2.d[(b * v + d) * v + c] - M3.d[(b * v + d) * v + c]);
   };
 
+  const bool debug_rdm = std::getenv("RERDMFT_CC_RDM_DEBUG") != nullptr;
+  std::unique_ptr<CcGeneralizedFock> gfock;
+  if (settings.relaxed_1rdm) gfock = std::make_unique<CcGeneralizedFock>(cls, debug_rdm);
   RecordWriter w2(settings.dm2_path);
   struct Rec {
     std::int32_t idx[4];
@@ -662,6 +666,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
       cplx e2_mine{};
       cplx cat_mine[3][3] = {};
       double tr2_mine = 0.0;
+      std::vector<cplx> gf_mine;
     };
     std::vector<Part> parts(static_cast<std::size_t>(omp_get_max_threads()));
 #pragma omp parallel
@@ -670,6 +675,8 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
       cplx& e2_mine = parts[static_cast<std::size_t>(omp_get_thread_num())].e2_mine;
       auto& cat_mine = parts[static_cast<std::size_t>(omp_get_thread_num())].cat_mine;
       double& tr2_mine = parts[static_cast<std::size_t>(omp_get_thread_num())].tr2_mine;
+      std::vector<cplx>& gf_mine = parts[static_cast<std::size_t>(omp_get_thread_num())].gf_mine;
+      if (gfock && gf_mine.empty()) gf_mine = gfock->makeLocal();
 #pragma omp for schedule(static, 4) nowait
       for (std::ptrdiff_t qq = static_cast<std::ptrdiff_t>(p) + 1; qq < static_cast<std::ptrdiff_t>(n_out); ++qq) {
         const std::size_t q = static_cast<std::size_t>(qq);
@@ -686,6 +693,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
             const cplx anti = islab[(q * n_out + r) * n_out + s] - islab[(q * n_out + s) * n_out + r];  // <pq||rs>
             e2_mine += anti * val;
             cat_mine[(cls[p] != 0) + (cls[q] != 0)][(cls[r] != 0) + (cls[s] != 0)] += anti * val;
+            if (gfock) gfock->add(gf_mine, p, q, r, s, val, islab.data());
           }
       }
     }
@@ -693,6 +701,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
       recs.insert(recs.end(), pt.mine.begin(), pt.mine.end());
       e2_local += pt.e2_mine;
       tr2 += pt.tr2_mine;
+      if (gfock && !pt.gf_mine.empty()) gfock->merge(pt.gf_mine);
       for (int a = 0; a < 3; ++a)
         for (int b = 0; b < 3; ++b) e2cat[a][b] += pt.cat_mine[a][b];
     }
@@ -707,7 +716,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
   }
   result.e_elec_rdm = (e1 + e2).real();
   result.trace_dm2 = tr2;
-  if (std::getenv("RERDMFT_CC_RDM_DEBUG") != nullptr) {
+  if (debug_rdm) {
     log << "  [debug] E2 by pair character (rows: (pq) = vv, ov, oo; columns: (rs)):\n";
     for (int a = 0; a < 3; ++a) {
       log << "   ";
@@ -748,6 +757,74 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
   printEnergyLine(log, 4, "E_0 + E_c", result.e_elec_cc);
   printScientificLine(log, 4, "Difference", result.e_elec_rdm - result.e_elec_cc, " Hartree");
   log << "  CC_RDM (molecular basis) total time " << std::fixed << std::setprecision(1) << elapsed() << " s\n";
+
+  // ---- orbital-relaxed 1-RDM (Z-vector) ----
+  if (settings.relaxed_1rdm) {
+    const double t_z = elapsed();
+    Matrix<cplx> g1u(n_out, n_out);
+    for (std::size_t p = 0; p < n_out; ++p)
+      for (std::size_t q = 0; q < n_out; ++q) g1u(p, q) = gammaBar(p, q);
+    log << "\n  --- Orbital-relaxed 1-RDM (Z-vector, CC_RELAXED_1RDM) ---\n";
+    CcRelaxedResult zr = computeRelaxedOneRdm(h_mo, ints, glob, cls, g1u, gfock->matrix(), gfock->allPairs(), settings.relaxed, log);
+    if (!zr.done) {
+      log << "  CC_RELAXED_1RDM skipped: " << zr.message << "\n";
+    } else {
+      log << "  orbital gradient of the Lagrangian: max |w_ai| = " << std::scientific << std::setprecision(3) << zr.max_w_ov;
+      if (spaces.occ_frozen.size() > 0) log << ",  max |w_core,active| = " << zr.max_w_core_active;
+      log << "\n";
+      if (zr.max_w_invariant >= 0.0)
+        log << "  [debug] max |w| over the energy-invariant rotations (active oo, vv, core-core; must vanish): " << zr.max_w_invariant
+            << ",  adjointness defect of T/B: " << zr.max_asymmetry << "\n";
+      log << "  Z-vector CG: " << zr.iterations << " iterations, residual " << std::scientific << std::setprecision(2) << zr.residual
+          << ",  |z| = " << std::setprecision(4) << zr.z_norm << (zr.converged ? "" : "   (NOT CONVERGED)") << "\n";
+      cplx tr_rel{}, e1_rel{};
+      double max_dz = 0.0;
+      for (std::size_t p = 0; p < n_out; ++p) {
+        tr_rel += zr.gamma(p, p);
+        for (std::size_t q = 0; q < n_out; ++q) {
+          e1_rel += h_mo(glob[p], glob[q]) * zr.gamma(p, q);
+          max_dz = std::max(max_dz, std::abs(zr.gamma(p, q) - g1u(p, q)));
+        }
+      }
+      log << "  trace of the relaxed 1-RDM = " << std::fixed << std::setprecision(10) << tr_rel.real() << ",  max |gamma_relaxed - gamma| = "
+          << std::scientific << std::setprecision(3) << max_dz << "\n";
+      printEnergyLine(log, 2, "One-body part (relaxed density)", e1_rel.real());
+      printEnergyLine(log, 2, "One-body part (unrelaxed density)", e1.real());
+      {
+        RecordWriter wr(settings.relaxed_dm1_path);
+        std::size_t n_rec = 0;
+        for (std::size_t p = 0; p < n_out; ++p)
+          for (std::size_t q = 0; q < n_out; ++q) {
+            const cplx val = zr.gamma(p, q);
+            if (std::abs(val) < thr) continue;
+            const std::int32_t idx[2] = {static_cast<std::int32_t>(p + 1), static_cast<std::int32_t>(q + 1)};
+            wr.put(idx, 2, val.real(), val.imag());
+            ++n_rec;
+          }
+        const std::int32_t zero[2] = {0, 0};
+        wr.put(zero, 2, 0.0, 0.0);
+        wr.close();
+        log << "  relaxed 1-RDM written to " << settings.relaxed_dm1_path << " (" << n_rec << " elements)\n";
+      }
+      if (settings.gauss != nullptr && !settings.relaxed_gauss_dm1_path.empty()) {
+        try {
+          const GaussRdmResult gr = writeGaussDm1(*settings.gauss, zr.gamma, n_out, settings.relaxed_gauss_dm1_path, settings.gauss_settings);
+          log << "  relaxed 1-RDM (Gaussian primitives) written to " << settings.relaxed_gauss_dm1_path << " (" << gr.n_dm1
+              << " elements), sum gamma S = " << std::fixed << std::setprecision(10) << gr.trace_dm1 << "\n";
+        } catch (const std::exception& ex) {
+          log << "  relaxed 1-RDM (Gaussian basis) FAILED: " << ex.what() << "\n";
+        }
+      }
+      if (settings.on_gamma1_relaxed) {
+        try {
+          settings.on_gamma1_relaxed(zr.gamma, settings.reference_total_energy + amps.e_corr, log);
+        } catch (const std::exception& ex) {
+          log << "  AIMPAC WFN of the relaxed CC density FAILED: " << ex.what() << "\n";
+        }
+      }
+    }
+    log << "  CC_RELAXED_1RDM total time " << std::fixed << std::setprecision(1) << elapsed() - t_z << " s\n";
+  }
 
   if (settings.on_gamma1) {
     Matrix<cplx> g1(n_out, n_out);
