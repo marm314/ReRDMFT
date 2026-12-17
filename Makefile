@@ -135,6 +135,14 @@ test_neo: $(BUILD_DIR)/test_neo
 $(BUILD_DIR)/test_neo: tests/test_neo.cpp $(BUILD_DIR)/NEO.o $(BUILD_DIR)/LinearAlgebra.o | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ $^ $(LDLIBS)
 
+# Standalone unit test of Utils/SQP (tests/test_sqp.cpp): PNOF-like sqrt-coupled occupation problems at tiny n.
+.PHONY: test_sqp
+test_sqp: $(BUILD_DIR)/test_sqp
+	./$(BUILD_DIR)/test_sqp
+
+$(BUILD_DIR)/test_sqp: tests/test_sqp.cpp $(BUILD_DIR)/SQP.o $(BUILD_DIR)/LBFGS.o $(BUILD_DIR)/LinearAlgebra.o | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ $^ $(LDLIBS)
+
 # Standalone unit test of Utils/ADAM (tests/test_adam.cpp): needs only the
 # project's own rotation exp(-kappa) (SpinorRotation) and LAPACK wrappers.
 .PHONY: test_adam

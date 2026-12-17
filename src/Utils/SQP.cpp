@@ -1,5 +1,6 @@
 #include "SQP.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -196,6 +197,25 @@ BoxEqualityQpResult solveBoxEqualityQp(const Matrix<double>& b, const std::vecto
   std::vector<double> d = d0;
   std::vector<int> status(n, 0);  // 0 free, -1 pinned at lb, +1 pinned at ub
   std::vector<double> fixed_value(n, 0.0);
+  // Textbook primal active-set start: the bounds ACTIVE at the feasible start d0 form the initial working set (the multiplier
+  // test below releases any that should not be). Starting with every variable free makes a variable sitting exactly on its bound
+  // (zero-width step box, as in solveSqp where d0 = 0 and lb-x = 0) produce zero-length blocking steps.
+  {
+    std::vector<int> start(n, 0);
+    std::size_t n_free = n;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (d0[i] - lb[i] <= kZeroTolerance) start[i] = -1;
+      else if (ub[i] - d0[i] <= kZeroTolerance) start[i] = 1;
+      if (start[i] != 0) --n_free;
+    }
+    if (n_free >= m && n_free > 0) status = start;  // keep one degree of freedom per equality constraint
+  }
+  // Anti-cycling. With an indefinite Hessian (the sqrt(n_p n_q) pair terms of the PNOF functionals at tiny occupations) the
+  // equality-QP's stationary point on a working set is a saddle: the multiplier test releases a bound variable, the saddle pushes
+  // it back through its bound (zero-length blocking step), it is re-pinned, and the multiplier test releases it again -- forever.
+  // A variable released and immediately blocked again at zero step is LOCKED at that bound for the rest of this QP.
+  std::vector<char> locked(n, 0);
+  int last_released = -1;
 
   BoxEqualityQpResult result;
   for (int iter = 0; iter < max_iterations; ++iter) {
@@ -220,6 +240,7 @@ BoxEqualityQpResult solveBoxEqualityQp(const Matrix<double>& b, const std::vecto
       int worst_idx = -1;
       double worst_violation = kZeroTolerance;
       for (std::size_t i = 0; i < n; ++i) {
+        if (locked[i]) continue;
         if (status[i] == -1 && -eq_sol.reduced_gradient[i] > worst_violation) {
           worst_violation = -eq_sol.reduced_gradient[i];
           worst_idx = static_cast<int>(i);
@@ -239,6 +260,7 @@ BoxEqualityQpResult solveBoxEqualityQp(const Matrix<double>& b, const std::vecto
         return result;
       }
       status[static_cast<std::size_t>(worst_idx)] = 0;
+      last_released = worst_idx;
       continue;
     }
 
@@ -272,6 +294,7 @@ BoxEqualityQpResult solveBoxEqualityQp(const Matrix<double>& b, const std::vecto
 
     if (blocking_idx >= 0 && alpha < 1.0) {
       const auto bi = static_cast<std::size_t>(blocking_idx);
+      if (blocking_idx == last_released && alpha <= kZeroTolerance) locked[bi] = 1;
       status[bi] = blocking_bound;
       d[bi] = (blocking_bound == 1) ? ub[bi] : lb[bi];  // snap, avoid roundoff drift
     }
@@ -332,7 +355,7 @@ SqpResult solveSqp(const SqpValueFn& value, const SqpGradientFn& gradient,
       ub_step[i] = ub[i] - x[i];
     }
 
-    const BoxEqualityQpResult qp = solveBoxEqualityQp(h, g, a_eq, zero_r_eq, lb_step, ub_step, d0);
+    BoxEqualityQpResult qp = solveBoxEqualityQp(h, g, a_eq, zero_r_eq, lb_step, ub_step, d0);
 
     if (norm(qp.d) <= options.step_tolerance) {
       result.x = x;
@@ -346,16 +369,46 @@ SqpResult solveSqp(const SqpValueFn& value, const SqpGradientFn& gradient,
     // the QP subproblem's OWN shifted bounds/equality exactly), so
     // every x + alpha*d for alpha in [0,1] is feasible too -- no
     // separate feasibility check needed while backtracking.
-    const double directional_derivative = dot(g, qp.d);
     const double f0 = value(x);
-    double alpha = 1.0;
     std::vector<double> x_trial(n);
-    for (int ls = 0; ls < options.max_line_search_steps; ++ls) {
-      for (std::size_t i = 0; i < n; ++i) x_trial[i] = x[i] + alpha * qp.d[i];
-      if (value(x_trial) <= f0 + options.armijo_c1 * alpha * directional_derivative) {
-        break;
+    const auto armijo = [&](const std::vector<double>& d) {
+      const double directional_derivative = dot(g, d);
+      if (!(directional_derivative < 0.0)) return false;  // not a descent direction
+      double alpha = 1.0;
+      for (int ls = 0; ls < options.max_line_search_steps; ++ls) {
+        for (std::size_t i = 0; i < n; ++i) x_trial[i] = x[i] + alpha * d[i];
+        if (value(x_trial) <= f0 + options.armijo_c1 * alpha * directional_derivative) return true;
+        alpha *= options.backtrack_factor;
       }
-      alpha *= options.backtrack_factor;
+      return false;
+    };
+    if (!armijo(qp.d)) {
+      // The Newton step is unusable: with an indefinite model Hessian the QP minimizer can be an ASCENT direction, or the line
+      // search rejects it. Levenberg-Marquardt safeguard: re-solve the same QP (same bounds/equalities) with H + tau*I, tau
+      // growing x10 from a scale set by H's diagonal until the step is accepted (tau -> infinity is the projected steepest
+      // descent). A rejected trial is NEVER taken: if nothing works the iterate stays put and the result is unconverged.
+      double scale = 0.0;
+      for (std::size_t i = 0; i < n; ++i) scale = std::max(scale, std::abs(h(i, i)));
+      double tau = std::max(1e-8, 1e-6 * scale);
+      bool accepted = false;
+      for (int lm = 0; lm < 40 && !accepted; ++lm, tau *= 10.0) {
+        Matrix<double> h_shift = h;
+        for (std::size_t i = 0; i < n; ++i) h_shift(i, i) += tau;
+        qp = solveBoxEqualityQp(h_shift, g, a_eq, zero_r_eq, lb_step, ub_step, d0);
+        if (norm(qp.d) <= options.step_tolerance) {
+          result.x = x;
+          result.objective_value = f0;
+          result.converged = true;
+          return result;
+        }
+        accepted = armijo(qp.d);
+      }
+      if (!accepted) {
+        result.x = x;
+        result.objective_value = f0;
+        result.converged = false;
+        return result;
+      }
     }
     x = x_trial;
   }
