@@ -1,6 +1,8 @@
 #include "RkbGaunt.h"
 
+#include "BlasThreads.h"
 #include "ElectronRepulsion.h"
+#include "LinearAlgebra.h"
 
 #include <cblas.h>
 #ifdef _OPENMP
@@ -176,32 +178,40 @@ Matrix<std::complex<double>> rkbGauntPairVectors(const Matrix<double>& x_fac, co
           for (std::size_t s = 0; s < 2; ++s) acc += sg[sigma][s] * c_ukb(2 * nl + s * ns + a, c);
           sk(sigma * ns + a, c) = acc;
         }
-    Matrix<C> t1(2 * nl, n);
-    Matrix<C> m(n, n);
-    Matrix<C> xc(nl, ns);
-    for (std::size_t l = 0; l < count; ++l) {
-      const double* xl = x_fac.data() + (first + l) * nl * ns;
-      for (std::size_t i = 0; i < nl * ns; ++i) xc.data()[i] = C(xl[i], 0.0);
-      // T1_sigma = X_L Sk_sigma  (nl x ns)(ns x n) -> rows sigma*nl .. of t1.
-      for (std::size_t sigma = 0; sigma < 2; ++sigma)
-        cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(nl), static_cast<int>(n), static_cast<int>(ns),
-                    &one, xc.data(), static_cast<int>(ns), sk.data() + sigma * ns * n, static_cast<int>(n), &zero,
-                    t1.data() + sigma * nl * n, static_cast<int>(n));
-      // M = Vl_stack^dagger T1_stack : (n x 2nl)(2nl x n).
-      cblas_zgemm(CblasRowMajor, CblasConjTrans, CblasNoTrans, static_cast<int>(n), static_cast<int>(n),
-                  static_cast<int>(2 * nl), &one, c_ukb.data(), static_cast<int>(n), t1.data(), static_cast<int>(n), &zero,
-                  m.data(), static_cast<int>(n));
-      C* row = out.data() + (k * count + l) * n * n;
-      for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) row[i * n + j] = m(i, j) + std::conj(m(j, i));
+    // Channels are independent: parallel over L with serial BLAS inside (the region supplies the parallelism), thread-local buffers.
+    SerialBlasScope serial_blas;
+#pragma omp parallel
+    {
+      Matrix<C> t1(2 * nl, n);
+      Matrix<C> m(n, n);
+      Matrix<C> xc(nl, ns);
+#pragma omp for schedule(dynamic)
+      for (std::size_t l = 0; l < count; ++l) {
+        const double* xl = x_fac.data() + (first + l) * nl * ns;
+        for (std::size_t i = 0; i < nl * ns; ++i) xc.data()[i] = C(xl[i], 0.0);
+        // T1_sigma = X_L Sk_sigma  (nl x ns)(ns x n) -> rows sigma*nl .. of t1.
+        for (std::size_t sigma = 0; sigma < 2; ++sigma)
+          cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(nl), static_cast<int>(n), static_cast<int>(ns),
+                      &one, xc.data(), static_cast<int>(ns), sk.data() + sigma * ns * n, static_cast<int>(n), &zero,
+                      t1.data() + sigma * nl * n, static_cast<int>(n));
+        // M = Vl_stack^dagger T1_stack : (n x 2nl)(2nl x n).
+        cblas_zgemm(CblasRowMajor, CblasConjTrans, CblasNoTrans, static_cast<int>(n), static_cast<int>(n),
+                    static_cast<int>(2 * nl), &one, c_ukb.data(), static_cast<int>(n), t1.data(), static_cast<int>(n), &zero,
+                    m.data(), static_cast<int>(n));
+        C* row = out.data() + (k * count + l) * n * n;
+        for (std::size_t i = 0; i < n; ++i)
+          for (std::size_t j = 0; j < n; ++j) row[i * n + j] = m(i, j) + std::conj(m(j, i));
+      }
     }
   }
   return out;
 }
 
-Matrix<std::complex<double>> rkbGauntFockFromFactors(const Matrix<double>& x_fac, const Matrix<std::complex<double>>& v_total,
-                                                      std::size_t nl, std::size_t ns,
-                                                      const Matrix<std::complex<double>>& p) {
+namespace {
+// Reference route for a general (non-Hermitian) density: forms every W and the two dense n x n products per channel.
+Matrix<std::complex<double>> gauntFockFromFactorsDenseW(const Matrix<double>& x_fac, const Matrix<std::complex<double>>& v_total,
+                                                         std::size_t nl, std::size_t ns,
+                                                         const Matrix<std::complex<double>>& p) {
   const std::size_t n = v_total.cols();
   if (p.rows() != n || p.cols() != n) throw std::runtime_error("rkbGauntFockFromFactors: density dimension does not match v_total");
   const std::size_t n_fac = x_fac.rows();
@@ -229,6 +239,159 @@ Matrix<std::complex<double>> rkbGauntFockFromFactors(const Matrix<double>& x_fac
       for (std::size_t i = 0; i < n * n; ++i) f.data()[i] -= wr[i] * tr - wpw.data()[i];
     }
   }
+  return f;
+}
+}  // namespace
+
+// Hermitian P = sum_i s_i y_i y_i^dagger (eigen-decomposition, |lambda| > 1e-12 max, rank r ~ n_occ for an SCF density). With
+// W Hermitian, W P W = sum_i s_i (W y_i)(W y_i)^dagger and Tr(W P) = sum_i s_i y_i^dagger (W y_i), so a channel never needs W itself:
+//   Z = W Y = Vl^dagger (X Sk Y) + Sk^dagger (X^T Vl Y) = G_k R_L,   G_k = [Vl^dagger | Sk^dagger] (n x N),  N = 2nl + 2ns,
+//   R_L = [X Sk Y ; X^T Vl Y] (N x r)  (two real dgemm per sigma, SY = Sk Y and VY = Vl Y shared by every L).
+// The channels of a chunk are stacked (R_L side by side) so G_k R is ONE large zgemm and K += (Z S) Z^dagger another; cost per
+// (k, L) is ~ n (N + n) r instead of the ~ 3 n^3 + n^2 N of forming W and the two dense products. The Hartree-like term is linear in
+// X_L with a scalar weight tr_{kL}, so it is ONE W built from X_eff,k = sum_L tr_{kL} X_L.
+Matrix<std::complex<double>> rkbGauntFockFromFactors(const Matrix<double>& x_fac, const Matrix<std::complex<double>>& v_total,
+                                                      std::size_t nl, std::size_t ns,
+                                                      const Matrix<std::complex<double>>& p) {
+  const std::size_t n = v_total.cols();
+  if (p.rows() != n || p.cols() != n) throw std::runtime_error("rkbGauntFockFromFactors: density dimension does not match v_total");
+  const std::size_t n_fac = x_fac.rows();
+  if (n_fac == 0) return Matrix<C>(n, n, C{});
+  if (v_total.rows() != 2 * nl + 2 * ns || x_fac.cols() != nl * ns) {
+    throw std::runtime_error("rkbGauntFockFromFactors: v_total / factor dimensions do not match nl, ns");
+  }
+
+  // A non-Hermitian density has no square-root factorization: keep the general (dense-W) route for it.
+  double pnorm = 0.0, asym = 0.0;
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = 0; j < n; ++j) {
+      pnorm = std::max(pnorm, std::abs(p(i, j)));
+      asym = std::max(asym, std::abs(p(i, j) - std::conj(p(j, i))));
+    }
+  if (asym > 1e-10 * std::max(pnorm, 1e-300)) return gauntFockFromFactorsDenseW(x_fac, v_total, nl, ns, p);
+
+  const auto eig = diagonalizeHermitian(p);
+  double lmax = 0.0;
+  for (const double l : eig.eigenvalues) lmax = std::max(lmax, std::abs(l));
+  std::vector<std::size_t> keep;
+  for (std::size_t i = 0; i < n; ++i)
+    if (std::abs(eig.eigenvalues[i]) > 1e-12 * lmax) keep.push_back(i);
+  const std::size_t r = keep.size();
+  Matrix<C> f(n, n, C{});
+  if (r == 0) return f;
+  Matrix<C> y(n, r);
+  std::vector<double> sgn(r);
+  bool has_negative = false;
+  for (std::size_t c = 0; c < r; ++c) {
+    const double lam = eig.eigenvalues[keep[c]];
+    sgn[c] = lam < 0.0 ? -1.0 : 1.0;
+    has_negative = has_negative || lam < 0.0;
+    const double sq = std::sqrt(std::abs(lam));
+    for (std::size_t a = 0; a < n; ++a) y(a, c) = eig.eigenvectors(a, keep[c]) * sq;
+  }
+
+  const std::size_t n_all = 2 * nl + 2 * ns;
+  const C one(1.0, 0.0), zero(0.0, 0.0);
+  // VY = Vl Y (2nl x r): the first 2nl rows of v_total are contiguous.
+  Matrix<C> vy(2 * nl, r);
+  cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(2 * nl), static_cast<int>(r), static_cast<int>(n), &one,
+              v_total.data(), static_cast<int>(n), y.data(), static_cast<int>(r), &zero, vy.data(), static_cast<int>(r));
+
+  // Chunk of channels: R (N x m r) + Z (n x m r) around 512 MB.
+  const std::size_t per_l = (n_all + n) * r * sizeof(C);
+  const std::size_t chunk = std::max<std::size_t>(1, std::min<std::size_t>(n_fac, (512ull << 20) / std::max<std::size_t>(1, per_l)));
+
+  Matrix<C> kacc(n, n, C{});
+  std::vector<std::vector<double>> x_eff(3, std::vector<double>(nl * ns, 0.0));
+  for (std::size_t k = 0; k < 3; ++k) {
+    const auto& sg = pauli()[k];
+    // Sk_sigma(a, C) = sum_s sigma^k_{sigma s} Vs_s(a, C): (2ns x n).
+    Matrix<C> sk(2 * ns, n, C{});
+    for (std::size_t sigma = 0; sigma < 2; ++sigma)
+      for (std::size_t a = 0; a < ns; ++a)
+        for (std::size_t c = 0; c < n; ++c) {
+          C acc{};
+          for (std::size_t s = 0; s < 2; ++s) acc += sg[sigma][s] * v_total(2 * nl + s * ns + a, c);
+          sk(sigma * ns + a, c) = acc;
+        }
+    // G_k = [Vl^dagger | Sk^dagger]  (n x N).
+    Matrix<C> gk(n, n_all);
+    for (std::size_t a = 0; a < n; ++a) {
+      for (std::size_t j = 0; j < 2 * nl; ++j) gk(a, j) = std::conj(v_total(j, a));
+      for (std::size_t j = 0; j < 2 * ns; ++j) gk(a, 2 * nl + j) = std::conj(sk(j, a));
+    }
+    Matrix<C> sy(2 * ns, r);
+    cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(2 * ns), static_cast<int>(r), static_cast<int>(n), &one,
+                sk.data(), static_cast<int>(n), y.data(), static_cast<int>(r), &zero, sy.data(), static_cast<int>(r));
+
+    for (std::size_t first = 0; first < n_fac; first += chunk) {
+      const std::size_t m = std::min(chunk, n_fac - first);
+      const std::size_t width = m * r;  // complex columns of R and Z
+      Matrix<C> rbig(n_all, width);
+      {
+        // R_L blocks (real X times complex SY / VY seen as real matrices with 2r columns); BLAS serial inside the region.
+        SerialBlasScope serial_blas;
+#pragma omp parallel for schedule(static)
+        for (std::size_t l = 0; l < m; ++l) {
+          const double* xl = x_fac.data() + (first + l) * nl * ns;
+          double* base = reinterpret_cast<double*>(rbig.data()) + 2 * l * r;
+          const int ldc = static_cast<int>(2 * width);
+          for (std::size_t sigma = 0; sigma < 2; ++sigma) {
+            // top: X (nl x ns) * SY_sigma (ns x 2r)
+            cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(nl), static_cast<int>(2 * r), static_cast<int>(ns),
+                        1.0, xl, static_cast<int>(ns), reinterpret_cast<const double*>(sy.data()) + sigma * ns * 2 * r,
+                        static_cast<int>(2 * r), 0.0, base + (sigma * nl) * 2 * width, ldc);
+            // bottom: X^T (ns x nl) * VY_sigma (nl x 2r)
+            cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, static_cast<int>(ns), static_cast<int>(2 * r), static_cast<int>(nl),
+                        1.0, xl, static_cast<int>(ns), reinterpret_cast<const double*>(vy.data()) + sigma * nl * 2 * r,
+                        static_cast<int>(2 * r), 0.0, base + (2 * nl + sigma * ns) * 2 * width, ldc);
+          }
+        }
+      }
+      Matrix<C> zbig(n, width);
+      cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(n), static_cast<int>(width), static_cast<int>(n_all), &one,
+                  gk.data(), static_cast<int>(n_all), rbig.data(), static_cast<int>(width), &zero, zbig.data(),
+                  static_cast<int>(width));
+      // tr_{kL} = sum_i s_i y_i^dagger (W y_i)  (real: W Hermitian) and X_eff,k += tr X_L.
+      std::vector<double> tr(m, 0.0);
+#pragma omp parallel for schedule(static)
+      for (std::size_t l = 0; l < m; ++l) {
+        double acc = 0.0;
+        for (std::size_t c = 0; c < r; ++c) {
+          C d{};
+          for (std::size_t a = 0; a < n; ++a) d += std::conj(y(a, c)) * zbig(a, l * r + c);
+          acc += sgn[c] * d.real();
+        }
+        tr[l] = acc;
+      }
+      for (std::size_t l = 0; l < m; ++l) {
+        const double* xl = x_fac.data() + (first + l) * nl * ns;
+        for (std::size_t i = 0; i < nl * ns; ++i) x_eff[k][i] += tr[l] * xl[i];
+      }
+      // K += (Z S) Z^dagger.
+      if (has_negative) {
+        Matrix<C> zs = zbig;
+#pragma omp parallel for schedule(static)
+        for (std::size_t a = 0; a < n; ++a)
+          for (std::size_t l = 0; l < m; ++l)
+            for (std::size_t c = 0; c < r; ++c) zs(a, l * r + c) *= sgn[c];
+        cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasConjTrans, static_cast<int>(n), static_cast<int>(n), static_cast<int>(width), &one,
+                    zs.data(), static_cast<int>(width), zbig.data(), static_cast<int>(width), &one, kacc.data(), static_cast<int>(n));
+      } else {
+        cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasConjTrans, static_cast<int>(n), static_cast<int>(n), static_cast<int>(width), &one,
+                    zbig.data(), static_cast<int>(width), zbig.data(), static_cast<int>(width), &one, kacc.data(), static_cast<int>(n));
+      }
+    }
+  }
+  // J-like term: sum_L tr_{kL} W^k_L = W^k[X_eff,k].
+  for (std::size_t k = 0; k < 3; ++k) {
+    Matrix<double> xe(1, nl * ns);
+    std::copy(x_eff[k].begin(), x_eff[k].end(), xe.data());
+    const Matrix<C> w = rkbGauntPairVectors(xe, v_total, nl, ns, 0, 1);
+    const C* wk = w.data() + k * n * n;  // rows ordered k*count + l, count = 1
+    for (std::size_t i = 0; i < n * n; ++i) f.data()[i] -= wk[i];
+  }
+  for (std::size_t i = 0; i < n * n; ++i) f.data()[i] += kacc.data()[i];
   return f;
 }
 

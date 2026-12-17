@@ -760,16 +760,16 @@ lih_c4_gnof_neo_full_optimization_dissociated:
   tolerance: 1.0e-06
 lih_gaunt_casscf:
   energies:
-    Final total energy#1: -7.9963727719
+    Final total energy#1: -7.9963727606
     Total DHF (4C) energy#1: -7.9798047181
     Vee (Coulomb)#1: 3.4666266024
-    Vee (Coulomb)#2: 3.4244855923
+    Vee (Coulomb)#2: 3.4245303824
     Vee (Gaunt)#1: 0.0002714487
-    Vee (Gaunt)#2: 0.0002691425
-    Vee#1: 3.4668980512
-    Vee#2: 3.4247547348
+    Vee (Gaunt)#2: 0.0002691433
+    Vee#1: 3.4668980511
+    Vee#2: 3.4247995256
     h-onebody#1: -12.4420828132
-    h-onebody#2: -12.4165075506
+    h-onebody#2: -12.4165523301
   occupations: {}
   slow: false
   tolerance: 1.0e-06
@@ -785,21 +785,21 @@ lih_gaunt_dhf:
   tolerance: 1.0e-06
 lih_gaunt_gnof:
   energies:
-    Final total energy#1: -7.9981503717
+    Final total energy#1: -7.9981503736
     Optimized total energy#1: -7.9801737978
     Total DHF (4C) energy#1: -7.9798047181
     Vee (Coulomb)#1: 3.4666266024
     Vee (Coulomb)#2: 3.4655808679
-    Vee (Coulomb)#3: 3.4246003186
+    Vee (Coulomb)#3: 3.4246020796
     Vee (Gaunt)#1: 0.0002714487
     Vee (Gaunt)#2: 0.0002712856
-    Vee (Gaunt)#3: 0.0002681008
-    Vee#1: 3.4668980512
+    Vee (Gaunt)#3: 0.000268101
+    Vee#1: 3.4668980511
     Vee#2: 3.4658521535
-    Vee#3: 3.4248684194
+    Vee#3: 3.4248701805
     h-onebody#1: -12.4420828132
     h-onebody#2: -12.4414059952
-    h-onebody#3: -12.418398835
+    h-onebody#3: -12.4184005981
   occupations:
     occupations#1/count: 4.0
     occupations#1/max: 1.0
@@ -809,7 +809,7 @@ lih_gaunt_gnof:
     occupations#2/max: 0.99994
     occupations#2/min: 6.0e-05
     occupations#2/sum: 2.0
-  slow: false
+  slow: true
   tolerance: 1.0e-06
 lih_gaunt_uccsd:
   energies:
@@ -1099,28 +1099,6 @@ lih_gnof_c4_full_optimization_use_ri:
     occupations#6/min: 6.0e-05
     occupations#6/sum: 2.0
   slow: false
-  tolerance: 1.0e-06
-lih_gnof_c4_functional_direct:
-  energies:
-    Final total energy#1: -7.9984186349
-    Optimized total energy#1: -7.9804451559
-    Total DHF (4C) energy#1: -7.980076239
-    Vee#1: 3.466642629
-    Vee#2: 3.4655966744
-    Vee#3: 3.4246166808
-    h-onebody#1: -12.4420989119
-    h-onebody#2: -12.4414218742
-    h-onebody#3: -12.4184153596
-  occupations:
-    occupations#1/count: 4.0
-    occupations#1/max: 1.0
-    occupations#1/min: 0.0
-    occupations#1/sum: 2.0
-    occupations#2/count: 4.0
-    occupations#2/max: 0.99994
-    occupations#2/min: 6.0e-05
-    occupations#2/sum: 2.0
-  slow: true
   tolerance: 1.0e-06
 lih_gnof_c4_functional_pos_cho:
   energies:

@@ -74,7 +74,11 @@ RiMoEri buildRiMoEri(const RiDirectEriSource& eri, const Matrix<C>& c_ukb) {
   const std::array<std::size_t, 4> fsize = {nl, nl, ns, ns};
 
   const std::size_t n_aux = eri.eri3_LL.rows();
-  Matrix<C> b_full(n_aux, n_total * n_total, C{});
+  const std::size_t n_gaunt = eri.eri3_LS.rows();  // Dirac-Coulomb-Gaunt: 3 current channels per factor, appended below the Coulomb rows
+  const std::size_t n2 = n_total * n_total;
+  // One allocation for the Coulomb rows AND the Gaunt rows: nothing is copied afterwards (the old route held b_full, the Gaunt W and
+  // b_all at once, ~3x the final size at the peak).
+  Matrix<C> b_all(n_aux + 3 * n_gaunt, n2, C{});
   for (int f = 0; f < 4; ++f) {
     const std::size_t fu = static_cast<std::size_t>(f);
     Matrix<C> c_block(fsize[fu], n_total);
@@ -82,23 +86,30 @@ RiMoEri buildRiMoEri(const RiDirectEriSource& eri, const Matrix<C>& c_ukb) {
       for (std::size_t p = 0; p < n_total; ++p) c_block(a, p) = c_ukb(offset[fu] + a, p);
     const Matrix<double>& eri3_block = (f < 2) ? eri.eri3_LL : eri.eri3_SS;
     const Matrix<C> b_block = transformBlock(eri3_block, fsize[fu], c_block, n_total);
-    for (std::size_t i = 0; i < n_aux * n_total * n_total; ++i) b_full.data()[i] += b_block.data()[i];
+    for (std::size_t i = 0; i < n_aux * n2; ++i) b_all.data()[i] += b_block.data()[i];
   }
-  if (eri.eri3_LS.rows() > 0) {
-    // Dirac-Coulomb-Gaunt: the 3*n_aux Gaunt current channels W^k_P enter the integral with a MINUS sign,
-    // -sum W(A,C) W(B,D) = sum (iW)(A,C) (iW)(B,D), and b_ is contracted BILINEARLY (no conjugate), so the channels are simply
-    // appended as rows i*W: every consumer of b_ (operator(), rotated, positiveBlock, the GEMM Fock/Hessian kernels) then sees the
-    // total V_C + V_G with no change.
-    const Matrix<C> w = rkbGauntPairVectors(eri.eri3_LS, c_ukb, nl, ns, 0, eri.eri3_LS.rows());
-    Matrix<C> b_all(n_aux + w.rows(), n_total * n_total, C{});
-    std::copy(b_full.data(), b_full.data() + n_aux * n_total * n_total, b_all.data());
+  if (n_gaunt > 0) {
+    // The 3*n_gaunt Gaunt current channels W^k_P enter the integral with a MINUS sign, -sum W(A,C) W(B,D) = sum (iW)(A,C) (iW)(B,D), and
+    // b_ is contracted BILINEARLY (no conjugate), so the channels are simply appended as rows i*W: every consumer of b_ (operator(),
+    // rotated, positiveBlock, the GEMM Fock/Hessian kernels) then sees the total V_C + V_G with no change. Built in chunks of
+    // factors (~256 MB of W), row k*n_gaunt + first + l.
+    const std::size_t chunk = std::max<std::size_t>(1, std::min<std::size_t>(n_gaunt, (256ull << 20) / (3 * n2 * sizeof(C))));
     const C im(0.0, 1.0);
-    for (std::size_t i = 0; i < w.rows() * n_total * n_total; ++i) b_all.data()[n_aux * n_total * n_total + i] = im * w.data()[i];
+    for (std::size_t first = 0; first < n_gaunt; first += chunk) {
+      const std::size_t count = std::min(chunk, n_gaunt - first);
+      const Matrix<C> w = rkbGauntPairVectors(eri.eri3_LS, c_ukb, nl, ns, first, count);
+      for (std::size_t k = 0; k < 3; ++k)
+        for (std::size_t l = 0; l < count; ++l) {
+          const C* src = w.data() + (k * count + l) * n2;
+          C* dst = b_all.data() + (n_aux + k * n_gaunt + first + l) * n2;
+          for (std::size_t i = 0; i < n2; ++i) dst[i] = im * src[i];
+        }
+    }
     RiMoEri out(n_total, std::move(b_all));
-    out.setGauntRows(w.rows());
+    out.setGauntRows(3 * n_gaunt);
     return out;
   }
-  return RiMoEri(n_total, std::move(b_full));
+  return RiMoEri(n_total, std::move(b_all));
 }
 
 RiMoEri RiMoEri::rotated(const Matrix<C>& u) const {

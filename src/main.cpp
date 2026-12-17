@@ -1573,7 +1573,7 @@ std::string buildFunctionalReport(const std::string& label, const rerdmft::Matri
     if (const auto eri_coulomb = rerdmft::coulombPartOf(eri, full_opt)) {
       const rerdmft::Matrix<T> h_zero(h.rows(), h.cols(), T{});
       const auto occ_full = embed(sqp_result.x);
-      jk_vee_gaunt = rerdmft::jkFunctionalEnergy(h_zero, eri, occ_full, functional, f_l) -
+      jk_vee_gaunt = (sqp_result.objective_value - oneBodyEnergyFromOccupations(h, occ_full, rerdmft::Matrix<std::complex<double>>())) -
                      rerdmft::jkFunctionalEnergy(h_zero, *eri_coulomb, occ_full, functional, f_l);
     }
     printEnergyDecompositionMo(out, h, embed(sqp_result.x), rerdmft::Matrix<std::complex<double>>(),
@@ -3459,8 +3459,8 @@ std::string buildPccdFunctionalReport(const std::string& label, const rerdmft::M
     const rerdmft::Matrix<T> h_zero(h.rows(), h.cols(), T{});
     const auto full_rdm = rerdmft::buildPccdFullTwoRdm(reps, bar, n_core, n_occ, n_vir, rdm, occupations, n_total);
     const auto pair_of = rerdmft::buildPccdPairOf(reps, bar, n_total);
-    pccd_vee_gaunt = rerdmft::hartreeExchangeEnergy(h_zero, eri, occupations, full_rdm.two_rdm_h, full_rdm.two_rdm_x, pair_of,
-                                                    full_rdm.two_rdm_l1, full_rdm.two_rdm_l2) -
+    // Vee is already known (electronic energy - one-body part): only the Coulomb-only energy is evaluated.
+    pccd_vee_gaunt = (electronic_energy - oneBodyEnergyFromOccupations(h, occupations, rerdmft::Matrix<std::complex<double>>())) -
                      rerdmft::hartreeExchangeEnergy(h_zero, *eri_coulomb, occupations, full_rdm.two_rdm_h, full_rdm.two_rdm_x, pair_of,
                                                     full_rdm.two_rdm_l1, full_rdm.two_rdm_l2);
   }
@@ -6513,7 +6513,13 @@ int main(int argc, char** argv) {
         }
         if (c4_dense) eri_mo = rerdmft::denseOf(c4_mo_sym);
       };
-      transformToMo();
+      // Without a dense tensor the Kramers repair below is applied unconditionally and re-transforms: the one-body test needs only h_MO, so
+      // transform the integrals ONCE, after the repair (for RI + Gaunt each transform builds 3 current channels per auxiliary function).
+      if (c4_dense || input.debug() || input.hessian_mean_field()) {
+        transformToMo();
+      } else {
+        h_mo = rerdmft::rkbMoOneElectronTransform(h_rkb, dhf_result.c_dhf);
+      }
       const auto c4KramersTest = [&](const std::string& label, bool repairs_if_failed) {
         return c4_dense ? kramersStructureTest(c4_structure_log, label, h_mo, eri_mo, repairs_if_failed)
                         : kramersStructureTestOneBody(c4_structure_log, label, h_mo, repairs_if_failed);
