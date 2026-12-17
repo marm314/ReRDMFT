@@ -48,7 +48,7 @@ Case-insensitive, one per line, optional `=` (`DEBUG TRUE` = `DEBUG=TRUE`);
 | `X2C` | bool | `FALSE` | Run the X2C-HF SCF (see *X2C*). |
 | `X2C_NORM` | bool | `TRUE` | `X2C`: renormalized X2C-1e core `R†hR`; `FALSE` uses the raw `h` with the large-component overlap. |
 | `C4_SPINOR` | bool | `FALSE` | Run the 4-component DHF SCF (`C4_DHF`), Kramers-restricted, even `NELEC`. |
-| `GAUNT` | bool | `FALSE` | Add the Gaunt interaction `-alpha1.alpha2/r12` to the 4C Coulomb repulsion (Dirac-Coulomb-Gaunt) in the SCF, `FUNCTIONAL`, `UCCSD`, `CASSCF`, densities/WFN output and `READ_RESTART`, for every integral representation. |
+| `GAUNT` | bool | `FALSE` | Add the Gaunt interaction (Dirac-Coulomb-Gaunt) to the `C4_SPINOR` electron repulsion; works with every integral representation and stage. |
 | `CARTESIAN` | bool | `TRUE` | `NON_REL` only: Cartesian (`TRUE`) or spherical AOs; `X2C`/`C4_SPINOR` are always spherical. |
 | `SPEED_OF_LIGHT` | double | CODATA | Speed of light (a.u.). |
 | `DIIS` | bool | `TRUE` | Pulay DIIS in every SCF loop; `FALSE` = linear density mixing. |
