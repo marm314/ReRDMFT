@@ -3,6 +3,7 @@
 
 #include <complex>
 #include <cstddef>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -66,6 +67,13 @@ class SymmetricEri {
     } else {
       data_[loc.slot] = value;
     }
+  }
+
+  // this += factor * other (same dimension, hence the same slot layout): the sum of two tensors that share the symmetry class, e.g. the
+  // Coulomb and the Gaunt two-electron integrals (GAUNT TRUE). Exact: both stores keep the same representative of every symmetry orbit.
+  void addScaled(const SymmetricEri& other, T factor = T(1)) {
+    if (other.n_ != n_) throw std::runtime_error("SymmetricEri::addScaled: dimension mismatch");
+    for (std::size_t i = 0; i < data_.size(); ++i) data_[i] += factor * other.data_[i];
   }
 
   // Numbers actually stored, and what a dense tensor of the same dimension would hold.

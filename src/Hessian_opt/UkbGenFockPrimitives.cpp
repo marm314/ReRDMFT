@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "ElectronRepulsion.h"
+#include "GauntMode.h"
+#include "RkbGaunt.h"
 
 namespace rerdmft {
 
@@ -377,6 +379,12 @@ UkbGenFockBuild ukbGenFockBuild(const std::vector<BasisFunction>& large_basis,
             k_full(offset[static_cast<std::size_t>(f)] + a, offset[static_cast<std::size_t>(u)] + b) = km_fu(a, b);
       }
     result.k[k] = std::move(k_full);
+  }
+  if (gauntMode()) {
+    // Dirac-Coulomb-Gaunt: V = V_C + V_G is linear, so the Gaunt contractions are simply ADDED. For the Coulomb integrals of real AOs
+    // the three contractions coincide (k serves both the exchange and the pair-transfer terms); the Gaunt term needs them apart.
+    result.k_pair = result.k;
+    ukbGauntGenFockAdd(large_basis, small_basis, densities, result.j, result.k, result.k_pair);
   }
   return result;
 }

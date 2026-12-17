@@ -46,12 +46,20 @@ class CholeskyEri {
   // From vectors V_L(x,y) (each n x n) already in the convention above.
   static CholeskyEri fromVectors(const std::vector<Matrix<T>>& vectors);
 
+  // Indefinite metric (Dirac-Coulomb-Gaunt): the Gaunt current channels enter the integral with a MINUS sign, which a PSD
+  // Cholesky factorization cannot carry. The vectors [0, nVectors() - nNegative()) enter as above; the last nNegative() enter as
+  //   eri(a,b,c,d) = sum_{L positive} V_L(c,a) conj(V_L(b,d)) - sum_{L negative} V_L(c,a) conj(V_L(b,d)).
+  // A copy of this tensor with `negative` appended as the negative-signature vectors (same dimension n).
+  CholeskyEri withNegative(const std::vector<Matrix<T>>& negative) const;
+  std::size_t nNegative() const { return nneg_; }
+
   std::size_t dim0() const { return n_; }
   std::size_t dim1() const { return n_; }
   std::size_t dim2() const { return n_; }
   std::size_t dim3() const { return n_; }
   std::size_t nVectors() const { return nchol_; }
-  // Raw storage w[(x*n + y)*nVectors() + L] = V_L(x,y) (CC/Uccsd.h contracts the vectors with ZGEMM directly).
+  // Raw storage w[(x*n + y)*nVectors() + L] = V_L(x,y) (CC/Uccsd.h contracts the vectors with ZGEMM directly). Consumers that
+  // contract bra and ket vectors must apply the sign of the trailing nNegative() vectors (see nNegative()).
   const std::vector<T>& rawVectors() const { return w_; }
 
   // <ab|cd>, O(Nchol).
@@ -69,6 +77,7 @@ class CholeskyEri {
  private:
   std::size_t n_ = 0;
   std::size_t nchol_ = 0;
+  std::size_t nneg_ = 0;  // trailing vectors with negative signature
   // w_[(x*n + y)*nchol + L] = V_L(x,y): the L-sum of an element is a contiguous dot product.
   std::vector<T> w_;
 };

@@ -157,6 +157,8 @@ void Input::read(const std::string& filename) {
       pccd_debug_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "UCCSD") {
       uccsd_ = parseBool(iss, line_number, keyword);
+    } else if (keyword == "GAUNT") {
+      gaunt_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "CASSCF") {
       casscf_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "CASSCF_4C_NEG") {
@@ -651,6 +653,11 @@ void Input::read(const std::string& filename) {
   if (cc_relaxed_1rdm_ && !cc_rdm_) {
     throw std::runtime_error("CC_RELAXED_1RDM TRUE requires CC_RDM TRUE (the relaxation adds the Z-vector response to the Lambda 1-RDM)");
   }
+  if (gaunt_) {
+    if (!c4_spinor_) throw std::runtime_error("GAUNT TRUE requires C4_SPINOR TRUE (the Gaunt interaction only exists at the 4-component level)");
+    // Every representation carries the Gaunt term: dense, Cholesky (signed vectors), RI ((LS|P) channels), SCF_DIRECT_4C and
+    // FUNCTIONAL_DIRECT_4C (integral-direct kernels), READ_RESTART, DEBUG, HESSIAN_MEAN_FIELD.
+  }
   if (pccd_amplitude_guess_ == "PNOF" && !read_restart_) {
     throw std::runtime_error("PCCD_AMPLITUDE_GUESS PNOF requires READ_RESTART TRUE (it builds t from the PNOF occupations of the restart file)");
   }
@@ -866,6 +873,7 @@ void Input::print(std::ostream& out) const {
   line("FCIDUMP") << flag(fcidump_) << "\n";
   line("AIMPAC") << flag(aimpac_) << "\n";
   line("UCCSD") << flag(uccsd_) << "\n";
+  line("GAUNT") << flag(gaunt_) << "\n";
   line("CASSCF") << flag(casscf_) << "\n";
   line("CASSCF_4C_NEG") << flag(casscf_4c_neg_) << "\n";
   line("CASCI") << flag(casci_) << "\n";

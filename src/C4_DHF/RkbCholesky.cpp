@@ -282,6 +282,26 @@ CholeskyEri<C> recompressMoVectors(const Matrix<C>& a, std::size_t nchol, std::s
   return CholeskyEri<C>::fromVectors(compressed);
 }
 
+// Dirac-Coulomb-Gaunt: appends the 3*n_fac Gaunt current channels (rkbGauntPairVectors in the positive block [nn, nmo) of the MO basis
+// `c`, RKB columns) to the Coulomb Cholesky vectors as NEGATIVE-signature vectors. CholeskyEri's convention is
+// eri = sum V_L(c,a) conj(V_L(b,d)); the Hermitian channel W gives V(x,y) = W(y,x), and the minus sign is the signature.
+CholeskyEri<C> withGauntVectors(const CholeskyEri<C>& coulomb, const GauntFactors& g, const Matrix<C>& c, std::size_t nn) {
+  const std::size_t nmo = c.cols(), m = nmo - nn, nfac = g.x_fac.rows();
+  Matrix<C> c_pos(c.rows(), m);
+  for (std::size_t i = 0; i < c.rows(); ++i)
+    for (std::size_t j = 0; j < m; ++j) c_pos(i, j) = c(i, nn + j);
+  const Matrix<C> c_ukb = g.v_total * c_pos;
+  const Matrix<C> w = rkbGauntPairVectors(g.x_fac, c_ukb, g.nl, g.ns, 0, nfac);
+  std::vector<Matrix<C>> neg(w.rows());
+  for (std::size_t r = 0; r < w.rows(); ++r) {
+    Matrix<C> v(nmo, nmo, C{});  // zero-padded like the Coulomb vectors (negative-energy rows/columns stay zero)
+    for (std::size_t x = 0; x < m; ++x)
+      for (std::size_t y = 0; y < m; ++y) v(nn + x, nn + y) = w(r, y * m + x);
+    neg[r] = std::move(v);
+  }
+  return coulomb.withNegative(neg);
+}
+
 }  // namespace
 
 RkbCholesky RkbCholesky::build(const std::vector<BasisFunction>& large_basis,
@@ -516,17 +536,19 @@ CholeskyEri<C> rkbCholeskyToMo(const RkbCholesky& ao, const Matrix<C>& c, std::s
       std::copy(a.data() + l * m * m, a.data() + (l + 1) * m * m, w.data());
       out[l] = std::move(w);
     }
-    return CholeskyEri<C>::fromVectors(out);
+    auto coulomb = CholeskyEri<C>::fromVectors(out);
+    return ao.gaunt.valid() ? withGauntVectors(coulomb, ao.gaunt, c, nn) : coulomb;
   }
 
-  return recompressMoVectors(a, nchol, m, nn, nmo, threshold);
+  auto coulomb = recompressMoVectors(a, nchol, m, nn, nmo, threshold);
+  return ao.gaunt.valid() ? withGauntVectors(coulomb, ao.gaunt, c, nn) : coulomb;
 }
 
 CholeskyEri<C> rkbCholeskyToMoFused(const std::vector<BasisFunction>& large_basis,
                                      const std::vector<BasisFunction>& small_basis,
                                      const Matrix<C>& rkb_coefficients, const Matrix<double>& large_transform,
                                      const Matrix<C>& c_dhf, std::size_t n_negative, double threshold,
-                                     bool on_demand, CholeskyCheckReport* report) {
+                                     bool on_demand, CholeskyCheckReport* report, const GauntFactors* gaunt) {
   // Same AO-pair decomposition RkbCholesky::build runs (identical pair matrix, identical
   // threshold/on_demand choice) -- the part that touches raw AO integrals, already as fast as
   // this project's batched-pivot decomposition makes it. What's fused away is everything AFTER
@@ -601,7 +623,8 @@ CholeskyEri<C> rkbCholeskyToMoFused(const std::vector<BasisFunction>& large_basi
         for (std::size_t y = 0; y < m; ++y) a(l, x * m + y) = bp(y, x);
     }
   }
-  return recompressMoVectors(a, nchol, m, nn, nmo, threshold);
+  auto coulomb = recompressMoVectors(a, nchol, m, nn, nmo, threshold);
+  return (gaunt != nullptr && gaunt->valid()) ? withGauntVectors(coulomb, *gaunt, c_dhf, nn) : coulomb;
 }
 
 }  // namespace rerdmft

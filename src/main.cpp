@@ -71,6 +71,8 @@
 #include "PnofHessian.h"
 #include "RkbDensityMatrix.h"
 #include "RkbFockMatrix.h"
+#include "GauntMode.h"
+#include "RkbGaunt.h"
 #include "RkbHamiltonian.h"
 #include "RkbMoTransform.h"
 #include "RkbOrbitalGradient.h"
@@ -4430,6 +4432,7 @@ int main(int argc, char** argv) {
   // CHOLESKY TRUE: the RKB integrals are ONE decomposition of the real AO {LL} u {SS} Coulomb matrix
   // (C4_DHF/RkbCholesky.h); the SCF Fock matrices and the MO-basis vectors come from it, no packed RKB tensor.
   rerdmft::RkbCholesky rkb_cholesky;
+  rerdmft::GauntFactors gaunt_factors;  // GAUNT + CHOLESKY: real factors of the Gaunt pair matrix (C4_DHF/RkbGaunt.h)
   std::string rkb_cholesky_report;
   std::size_t c4_eri_dim = 0, c4_eri_stored = 0;
   bool c4_eri_available = false;                 // c4_spinor_eri holds data
@@ -4448,6 +4451,7 @@ int main(int argc, char** argv) {
   const std::string input_path = argv[1];  // AIMPAC's own output naming (wfnOutputPath): "<input>.wfn"
   try {
     input.read(argv[1]);
+    rerdmft::gauntMode() = input.gaunt();  // Gaunt-aware PNOF/pCCD shortcuts (Utils/GauntMode.h)
     x2c_core_start = c4_core_start = input.core_start();
     basis_set.read(input.basis_file());
     if (std::getenv("SWITCH_SIGN_ERI") != nullptr) {
@@ -4576,7 +4580,7 @@ int main(int argc, char** argv) {
         h_ukb = rerdmft::dagger(v_sph) * (h_ukb * v_sph);
         rkb_coefficients =
             rerdmft::dagger(rerdmft::spinDuplicateComplex(large_transform_final)) * rkb_coefficients;
-        if (input.scf_direct_4c() || input.use_ri()) {
+        if (input.scf_direct_4c() || input.use_ri() || input.gaunt()) {
           v_total = v_sph * rerdmft::rkbEmbeddingMatrix(rkb_coefficients);
         }
       }
@@ -5001,6 +5005,10 @@ int main(int argc, char** argv) {
       if (input.c4_spinor()) {
         const std::size_t dim = 4 * x_large.rows();
         c4_eri_dim = dim;
+        if (input.gaunt() && input.cholesky() && !input.use_ri()) {
+          gaunt_factors = rerdmft::buildGauntFactors(large_basis.functions(), small_basis.functions(), v_total, input.cholesky_threshold());
+          logTiming("Gaunt Cholesky factors built (C4_DHF, READ_RESTART)", t_start, t_checkpoint, timing_records);
+        }
         const bool c4_minmax_may_run_r = input.full_optimization_4c_neg() && fullOptSettings(input).enabled;
         bool rkb_cholesky_built_r = false;
         const auto buildRkbCholeskyR = [&]() {
@@ -5008,6 +5016,7 @@ int main(int argc, char** argv) {
           rkb_cholesky = rerdmft::RkbCholesky::build(large_basis.functions(), small_basis.functions(), rkb_coefficients,
                                                       large_transform_final, input.cholesky_threshold(),
                                                       input.on_demand_eri(), &check);
+          rkb_cholesky.gaunt = gaunt_factors;
           rkb_cholesky_built_r = true;
           logTiming("Two-electron integrals built (C4_DHF, Cholesky vectors, READ_RESTART)", t_start, t_checkpoint, timing_records);
         };
@@ -5039,6 +5048,9 @@ int main(int argc, char** argv) {
           ri_direct_source_r.ns = small_basis.functions().size();
           ri_direct_source_r.eri3_LL = rerdmft::riThreeCenterTensor(large_basis.functions(), ri_aux_basis_r, ri_metric_x_r);
           ri_direct_source_r.eri3_SS = rerdmft::riThreeCenterTensor(small_basis.functions(), ri_aux_basis_r, ri_metric_x_r);
+          if (input.gaunt())
+            ri_direct_source_r.eri3_LS = rerdmft::riThreeCenterTensorMixed(large_basis.functions(), small_basis.functions(),
+                                                                           ri_aux_basis_r, ri_metric_x_r);
           ri_direct_source_r.v_total = v_total;
           ri_direct_source_r.s_full = s_full;
           ri_direct_source_r.x_full = x_full;
@@ -5058,6 +5070,16 @@ int main(int argc, char** argv) {
         const auto ro = rerdmft::readRestartOrbitals("RESTART.4C", "4C", input.n_electrons(), dim, dim,
                                                      /*expected_complex=*/true, s_full, c4_structure_log);
         noteWindow(c4_structure_log, ro);
+        // GAUNT TRUE: the dense Gaunt integrals of THIS geometry (never stored in the restart file), used by the positive-space
+        // Fock build below and added to the MO integrals.
+        rerdmft::SymmetricEri<std::complex<double>> c4_gaunt_eri_r;
+        if (input.gaunt() && !input.use_ri() && !input.cholesky()) {
+          const rerdmft::Matrix<double> t_ls_r =
+              rerdmft::twoElectronIntegralsLargeSmall(large_basis.functions(), small_basis.functions());
+          c4_gaunt_eri_r = rerdmft::rkbGauntTwoElectronIntegrals(t_ls_r, v_total, large_basis.functions().size(),
+                                                                  small_basis.functions().size());
+          logTiming("Gaunt two-electron integrals built (C4_DHF, dense, READ_RESTART)", t_start, t_checkpoint, timing_records);
+        }
         // Coefficients in the orthonormal H_RKB_ortho basis: U = X^-1 C = X^dagger S C.
         auto u_ortho = rerdmft::dagger(x_full) * (s_full * ro.c);
         std::vector<double> kramers_energies = pseudoKramersEnergies(dim);
@@ -5080,9 +5102,18 @@ int main(int argc, char** argv) {
             for (std::size_t i = 0; i < dim; ++i)
               for (std::size_t j = 0; j < dim; ++j) density(i, j) += occ * ro.c(i, col) * std::conj(ro.c(j, col));
           }
-          const auto fock_restart = input.use_ri()       ? rerdmft::rkbFockMatrix(h_rkb, ri_direct_source_r, density)
-                                     : input.cholesky() ? rerdmft::rkbFockMatrix(h_rkb, rkb_cholesky, density)
-                                                         : rerdmft::rkbFockMatrix(h_rkb, c4_spinor_eri, density);
+          auto fock_restart = input.use_ri()       ? rerdmft::rkbFockMatrix(h_rkb, ri_direct_source_r, density)
+                               : input.cholesky() ? rerdmft::rkbFockMatrix(h_rkb, rkb_cholesky, density)
+                                                   : rerdmft::rkbFockMatrix(h_rkb, c4_spinor_eri, density);
+          if (input.gaunt()) {
+            const auto fock_gaunt =
+                input.use_ri() ? rerdmft::rkbGauntFockFromFactors(ri_direct_source_r.eri3_LS, v_total, large_basis.functions().size(),
+                                                                 small_basis.functions().size(), density)
+                : input.cholesky() ? rerdmft::rkbGauntFockFromFactors(gaunt_factors.x_fac, v_total, gaunt_factors.nl, gaunt_factors.ns, density)
+                                   : rerdmft::rkbGauntFockMatrix(c4_gaunt_eri_r, density);
+            for (std::size_t i = 0; i < dim; ++i)
+              for (std::size_t j = 0; j < dim; ++j) fock_restart(i, j) += fock_gaunt(i, j);
+          }
           const auto eig_restart = rerdmft::diagonalizeHermitian(rerdmft::dagger(x_full) * (fock_restart * x_full));
           rerdmft::Matrix<std::complex<double>> v_neg(dim, n_neg_space), v_pos(dim, dim - n_neg_space),
               u_pos_old(dim, dim - n_neg_space);
@@ -5136,7 +5167,8 @@ int main(int argc, char** argv) {
           // required (a geometry change, if any, is already reflected in `c_dhf_restart`).
           c4_mo_chol_r = rerdmft::rkbCholeskyToMoFused(large_basis.functions(), small_basis.functions(),
                                                         rkb_coefficients, large_transform_final, c_dhf_restart,
-                                                        dim / 2, input.cholesky_threshold(), input.on_demand_eri());
+                                                        dim / 2, input.cholesky_threshold(), input.on_demand_eri(), nullptr,
+                                                        &gaunt_factors);
         } else if (input.cholesky()) {
           // rkb_cholesky was already built above for some other reason (MINMAX may run, or
           // FUNCTIONAL_POS_CHO_4C is off, or the geometry changed) -- reuse it rather than
@@ -5144,6 +5176,7 @@ int main(int argc, char** argv) {
           c4_mo_chol_r = rerdmft::rkbCholeskyToMo(rkb_cholesky, c_dhf_restart, dim / 2, input.cholesky_threshold());
         } else {
           c4_mo_sym_r = rerdmft::rkbMoTwoElectronSymmetric(c4_spinor_eri, c_dhf_restart);
+          if (input.gaunt()) c4_mo_sym_r.addScaled(rerdmft::rkbMoTwoElectronSymmetric(c4_gaunt_eri_r, c_dhf_restart));
         }
         logTiming("C4_DHF MO integral transform complete (READ_RESTART)", t_start, t_checkpoint, timing_records);
         // Same early release as the non-restart C4_DHF path: only keep the big AO-basis RKB
@@ -6173,6 +6206,11 @@ int main(int argc, char** argv) {
         ri_direct_source.ns = ri_ns;
         ri_direct_source.eri3_LL = rerdmft::riThreeCenterTensor(large_basis.functions(), ri_aux_basis, ri_metric_x);
         ri_direct_source.eri3_SS = rerdmft::riThreeCenterTensor(small_basis.functions(), ri_aux_basis, ri_metric_x);
+        // GAUNT: the (Large Small|P) factors of the Gaunt pair matrix T (the aux basis is built over the whole UKB basis, so it
+        // spans the Large x Small products too -- checked against the exact T by tests_gaunt_ri / the dense-vs-RI energies).
+        if (input.gaunt())
+          ri_direct_source.eri3_LS = rerdmft::riThreeCenterTensorMixed(large_basis.functions(), small_basis.functions(),
+                                                                       ri_aux_basis, ri_metric_x);
         ri_direct_source.v_total = v_total;
         // s_full/x_full: the SAME RKB-basis metric/canonical-orthogonalization the SCF loop
         // itself already builds and uses every iteration to diagonalize the Fock matrix -- reused
@@ -6209,6 +6247,10 @@ int main(int argc, char** argv) {
           (use_cholesky_integrals && input.has_functional() && !input.functional_pos_cho_4c() && !input.use_ri()) ||
           (use_cholesky_integrals && (input.uccsd() || input.casscf()) && !input.use_ri()) ||
           c4_minmax_may_run;
+      if (input.gaunt() && use_cholesky_integrals && !input.use_ri()) {
+        gaunt_factors = rerdmft::buildGauntFactors(large_basis.functions(), small_basis.functions(), v_total, input.cholesky_threshold());
+        logTiming("Gaunt Cholesky factors built (C4_DHF)", t_start, t_checkpoint, timing_records);
+      }
       if (use_cholesky_integrals) {
         // ONE decomposition of the real AO Coulomb matrix over {LL} u {SS} pairs; everything else (SCF Fock
         // matrices, MO-basis vectors) follows from the vectors. The packed RKB tensor is built only under
@@ -6218,6 +6260,7 @@ int main(int argc, char** argv) {
           rkb_cholesky = rerdmft::RkbCholesky::build(large_basis.functions(), small_basis.functions(),
                                                       rkb_coefficients, large_transform_final,
                                                       input.cholesky_threshold(), input.on_demand_eri(), &check);
+          rkb_cholesky.gaunt = gaunt_factors;
           std::ostringstream report;
           report << std::scientific << std::setprecision(2) << "  RKB integrals held as " << rkb_cholesky.nVectors()
                  << " Cholesky vectors from one decomposition of the AO {LL} u {SS} Coulomb matrix (threshold "
@@ -6251,6 +6294,39 @@ int main(int argc, char** argv) {
         logTiming("Two-electron integrals built (C4_DHF)", t_start, t_checkpoint, timing_records);
       }
 
+      // GAUNT TRUE: the dense Gaunt two-electron integrals (C4_DHF/RkbGaunt.h) and the Gaunt Fock callback the SCF loop adds
+      // to its Coulomb Fock matrix. Dense only in this stage (Input.cpp rejects every other representation).
+      rerdmft::SymmetricEri<std::complex<double>> c4_gaunt_eri;
+      rerdmft::GauntFockFn c4_gaunt_fock;
+      if (input.gaunt() && input.use_ri()) {
+        // RI: the Gaunt Fock straight from the (Large Small|P) factors, never a dense n^4 tensor.
+        c4_gaunt_fock = [&ri_direct_source](const rerdmft::Matrix<std::complex<double>>& p) {
+          return rerdmft::rkbGauntFockFromFactors(ri_direct_source.eri3_LS, ri_direct_source.v_total, ri_direct_source.nl,
+                                                  ri_direct_source.ns, p);
+        };
+      } else if (input.gaunt() && input.scf_direct_4c()) {
+        // SCF_DIRECT_4C: integral-direct Gaunt Fock (closed form in the UKB basis, T on the fly -- nothing stored).
+        c4_gaunt_fock = [&](const rerdmft::Matrix<std::complex<double>>& p) {
+          return rerdmft::rkbGauntFockDirect(large_basis.functions(), small_basis.functions(), v_total, p);
+        };
+      } else if (input.gaunt() && gaunt_factors.valid()) {
+        // CHOLESKY: the Gaunt Fock from the Cholesky factors of T (never a dense n^4 tensor).
+        c4_gaunt_fock = [&gaunt_factors](const rerdmft::Matrix<std::complex<double>>& p) {
+          return rerdmft::rkbGauntFockFromFactors(gaunt_factors.x_fac, gaunt_factors.v_total, gaunt_factors.nl, gaunt_factors.ns, p);
+        };
+      } else if (input.gaunt()) {
+        c4_gaunt_fock = [&c4_gaunt_eri](const rerdmft::Matrix<std::complex<double>>& p) {
+          return rerdmft::rkbGauntFockMatrix(c4_gaunt_eri, p);
+        };
+      }
+      // The dense Gaunt tensor: the exact SCF/MO route (no RI/Cholesky), and the DEBUG reference of every other representation.
+      if (input.gaunt() && !input.use_ri() && (!gaunt_factors.valid() || input.debug())) {
+        const rerdmft::Matrix<double> t_ls =
+            rerdmft::twoElectronIntegralsLargeSmall(large_basis.functions(), small_basis.functions());
+        c4_gaunt_eri = rerdmft::rkbGauntTwoElectronIntegrals(t_ls, v_total, large_basis.functions().size(),
+                                                              small_basis.functions().size());
+        logTiming("Gaunt two-electron integrals built (C4_DHF, dense)", t_start, t_checkpoint, timing_records);
+      }
       fock_matrix = input.use_ri()           ? rerdmft::rkbFockMatrix(h_rkb, ri_direct_source, density_matrix)
                     : input.scf_direct_4c() ? rerdmft::rkbFockMatrix(h_rkb, ukb_direct_source, density_matrix)
                     : input.cholesky()      ? rerdmft::rkbFockMatrix(h_rkb, rkb_cholesky, density_matrix)
@@ -6274,7 +6350,7 @@ int main(int argc, char** argv) {
         return rerdmft::runDiracHartreeFockScf(
             h_rkb, eri_source, x_full, density_matrix, input.n_electrons(), input.geometry(),
             input.mixing(), s_full, input.scf_diis_size(), input.max_iterations(),
-            input.energy_tolerance(), input.density_tolerance());
+            input.energy_tolerance(), input.density_tolerance(), /*kramers_restricted=*/true, c4_gaunt_fock);
       };
       dhf_result = input.use_ri()           ? run_dhf_scf(ri_direct_source)
                    : input.scf_direct_4c() ? run_dhf_scf(ukb_direct_source)
@@ -6354,12 +6430,17 @@ int main(int argc, char** argv) {
           c4_mo_chol = rerdmft::rkbCholeskyToMoFused(large_basis.functions(), small_basis.functions(),
                                                       rkb_coefficients, large_transform_final, dhf_result.c_dhf,
                                                       h_mo.rows() / 2, input.cholesky_threshold(),
-                                                      input.on_demand_eri());
+                                                      input.on_demand_eri(), nullptr, &gaunt_factors);
         } else if (use_cholesky_integrals && (c4_dense || input.has_functional() || input.uccsd() || input.casscf())) {
-          c4_mo_chol = rerdmft::rkbCholeskyToMo(rkb_cholesky, dhf_result.c_dhf, h_mo.rows() / 2, input.cholesky_threshold());
+          // DEBUG/HESSIAN_MEAN_FIELD (c4_dense) need the FULL spinor space (the Hessian includes the electron-positron rotations): the
+          // no-pair trim would leave the negative-energy rows/columns zero.
+          c4_mo_chol = rerdmft::rkbCholeskyToMo(rkb_cholesky, dhf_result.c_dhf, c4_dense ? 0 : h_mo.rows() / 2,
+                                                input.cholesky_threshold());
         }
         if (!input.use_ri() && (!use_cholesky_integrals || input.debug())) {
           c4_mo_sym = rerdmft::rkbMoTwoElectronSymmetric(c4_spinor_eri, dhf_result.c_dhf);
+          // Dirac-Coulomb-Gaunt: V = V_C + V_G in the MO basis (same symmetry class, same store).
+          if (input.gaunt()) c4_mo_sym.addScaled(rerdmft::rkbMoTwoElectronSymmetric(c4_gaunt_eri, dhf_result.c_dhf));
         } else if (!input.use_ri() && input.hessian_mean_field()) {
           c4_mo_sym = rerdmft::symmetricFromCholesky(c4_mo_chol);
         }
@@ -6374,8 +6455,13 @@ int main(int argc, char** argv) {
       if (input.cholesky() && input.debug()) {
         // DEBUG: exact (packed RKB tensor) vs Cholesky vectors, for the Fock matrix at the converged density
         // and for the MO-basis integrals.
-        const auto f_dense = rerdmft::rkbFockMatrix(h_rkb, c4_spinor_eri, dhf_result.density_matrix);
-        const auto f_chol = rerdmft::rkbFockMatrix(h_rkb, rkb_cholesky, dhf_result.density_matrix);
+        auto f_dense = rerdmft::rkbFockMatrix(h_rkb, c4_spinor_eri, dhf_result.density_matrix);
+        auto f_chol = rerdmft::rkbFockMatrix(h_rkb, rkb_cholesky, dhf_result.density_matrix);
+        if (input.gaunt()) {  // dense Gaunt tensor vs the Cholesky factors of T
+          f_dense = f_dense + rerdmft::rkbGauntFockMatrix(c4_gaunt_eri, dhf_result.density_matrix);
+          f_chol = f_chol + rerdmft::rkbGauntFockFromFactors(gaunt_factors.x_fac, gaunt_factors.v_total, gaunt_factors.nl,
+                                                             gaunt_factors.ns, dhf_result.density_matrix);
+        }
         double f_dev = 0.0, e_dev = 0.0, f_scale = 0.0, e_scale = 0.0;
         for (std::size_t i = 0; i < f_dense.rows(); ++i)
           for (std::size_t j = 0; j < f_dense.cols(); ++j) {
@@ -6446,7 +6532,10 @@ int main(int argc, char** argv) {
           h_cc = rerdmft::rkbMoOneElectronTransform(h_rkb, c_hf);
           if (input.use_ri()) ri_cc = rerdmft::buildRiMoEri(ri_direct_source, ri_direct_source.v_total * c_hf);
           else if (use_cholesky_integrals) chol_cc = rerdmft::rkbCholeskyToMo(rkb_cholesky, c_hf, h_cc.rows() / 2, input.cholesky_threshold());
-          else sym_cc = rerdmft::rkbMoTwoElectronSymmetric(c4_spinor_eri, c_hf);
+          else {
+            sym_cc = rerdmft::rkbMoTwoElectronSymmetric(c4_spinor_eri, c_hf);
+            if (input.gaunt()) sym_cc.addScaled(rerdmft::rkbMoTwoElectronSymmetric(c4_gaunt_eri, c_hf));
+          }
         }
         std::optional<rerdmft::CartesianSpinors> cs_gau;
         if (input.cc_rdm() && (input.cc_rdm_gaussian() || input.aimpac()))
@@ -6536,7 +6625,7 @@ int main(int argc, char** argv) {
       // actual RDMFT run.
       if (input.debug()) {
         const auto gradient_efficient = rerdmft::dhfOrbitalGradientEfficient(
-            h_rkb, c4_spinor_eri, dhf_result.c_dhf, input.n_electrons());
+            h_rkb, c4_spinor_eri, dhf_result.c_dhf, input.n_electrons(), c4_gaunt_fock);
         gradientNormAndMax(gradient_efficient, dhf_gradient_efficient_norm,
                             dhf_gradient_efficient_max_abs);
         logTiming("C4_DHF efficient orbital gradient complete", t_start, t_checkpoint,
@@ -7466,6 +7555,7 @@ int main(int argc, char** argv) {
     printEnergyLine("Total DHF (4C) energy", dhf_result.total_energy);
     printEnergyDecomposition(dhf_result.density_matrix, h_rkb, dhf_result.electronic_energy,
                               dhf_result.nuclear_repulsion_energy);
+    if (input.gaunt()) printEnergyLine("Gaunt energy (included in Vee)", dhf_result.gaunt_energy);
     std::cout << std::setprecision(6);
 
     std::cout << "\nConverged one-body (Fock_ortho) state energies (Kramers pairs, even/odd "

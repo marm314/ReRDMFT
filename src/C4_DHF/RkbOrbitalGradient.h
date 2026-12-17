@@ -2,6 +2,7 @@
 #define RERDMFT_RKBORBITALGRADIENT_H
 
 #include <complex>
+#include <functional>
 
 #include "Matrix.h"
 #include "RkbTwoElectron.h"
@@ -32,7 +33,9 @@ namespace rerdmft {
 // Only p >= q is computed/stored, matching OrbitalGradient.h.
 Matrix<std::complex<double>> dhfOrbitalGradientEfficient(
     const Matrix<std::complex<double>>& h_rkb, const RkbTwoElectronTensor& eri_rkb,
-    const Matrix<std::complex<double>>& c_dhf, int n_electrons);
+    const Matrix<std::complex<double>>& c_dhf, int n_electrons,
+    const std::function<Matrix<std::complex<double>>(const Matrix<std::complex<double>>&)>& gaunt_fock = {});
+// `gaunt_fock` (optional): the Gaunt Fock matrix F^G[P] of a density, added to the Coulomb Fock matrix (GAUNT TRUE).
 
 }  // namespace rerdmft
 

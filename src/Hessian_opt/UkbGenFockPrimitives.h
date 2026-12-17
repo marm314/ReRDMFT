@@ -37,6 +37,11 @@ namespace rerdmft {
 struct UkbGenFockBuild {
   std::vector<Matrix<std::complex<double>>> j;  // j[k](mu,nu) = J[densities[k]](mu,nu), n_ukb x n_ukb
   std::vector<Matrix<std::complex<double>>> k;  // k[k](mu,lambda) = K[densities[k]](mu,lambda), n_ukb x n_ukb
+  // GAUNT only (gauntMode()): the pair-transfer contraction K1[D](A,B) = sum_{C,D} <AB|CD> D(C,D) that the two_rdm_l1/l2 terms use.
+  // For Coulomb integrals of real AOs it equals `k` (so it is left EMPTY and kPair() falls back to k); the Gaunt current-current
+  // term breaks that equality, so then k holds the exchange form K2[D](A,C) = sum <AB|DC> D(D,B) and k_pair holds K1.
+  std::vector<Matrix<std::complex<double>>> k_pair;
+  const Matrix<std::complex<double>>& kPair(std::size_t i) const { return k_pair.empty() ? k[i] : k_pair[i]; }
 };
 
 // `densities[k]` must each be n_ukb x n_ukb (n_ukb = 2*large_basis.size() + 2*small_basis.size()),

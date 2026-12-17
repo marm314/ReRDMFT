@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "Matrix.h"
 #include "MolecularBasis.h"
 #include "Tensor4.h"
 
@@ -231,6 +232,18 @@ class CrossPackedTwoElectronTensor {
 CrossPackedTwoElectronTensor twoElectronIntegralsCrossPacked(const std::vector<BasisFunction>& basis_pq,
                                                               const std::vector<BasisFunction>& basis_rs,
                                                               double screening_threshold = 0.0);
+
+// The Gaunt interaction's only new AO integral class: the real spatial (Large,Small|Large,Small) tensor
+//   T(mu*ns+a, nu*ns+b) = (chi_mu s_a | chi_nu s_b) = int int chi_mu(1) s_a(1) (1/r12) chi_nu(2) s_b(2) dr1 dr2,
+// chi from `large_basis` (the raw Cartesian Large basis), s from `small_basis` (the elementary-derivative-term
+// Small basis of the UKB/RKB construction), as an (nl*ns) x (nl*ns) matrix over the LS pair index. The only symmetry
+// of this class is the pair swap T(P,Q) = T(Q,P) (the two legs of a pair come from different bases), which halves
+// the libcint work; it is also positive semidefinite (a principal submatrix of the Coulomb matrix over all pairs),
+// so it admits a Cholesky factorization. In the UKB spinor basis the Gaunt two-electron integral is
+//   <u1 u2|u3 u4>_G = -(2 d_{s1 s4} d_{s2 s3} - d_{s1 s3} d_{s2 s4}) T(x1 x3 | x2 x4)
+// for type(u1) != type(u3) and type(u2) != type(u4) (see C4_DHF/RkbGaunt.h). Not affected by SWITCH_SIGN_ERI.
+Matrix<double> twoElectronIntegralsLargeSmall(const std::vector<BasisFunction>& large_basis,
+                                               const std::vector<BasisFunction>& small_basis);
 
 }  // namespace rerdmft
 

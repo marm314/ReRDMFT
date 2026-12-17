@@ -8,6 +8,7 @@
 #include "CholeskyEri.h"
 #include "Cholesky_Decomposition.h"
 #include "MolecularBasis.h"
+#include "RkbGaunt.h"
 #include "Matrix.h"
 
 namespace rerdmft {
@@ -37,6 +38,9 @@ struct RkbCholesky {
   // comment for the derivation; this is the SAME fix applied to this struct's independent
   // Cholesky-vector pipeline.
   std::vector<Matrix<std::complex<double>>> small_cross[2];
+  // GAUNT TRUE: the Gaunt pair factors (RkbGaunt.h); rkbCholeskyToMo then appends the 3*n_fac Gaunt current channels as
+  // negative-signature vectors of the MO CholeskyEri. Empty for a Coulomb-only run.
+  GauntFactors gaunt;
   std::size_t nVectors() const { return large.size(); }
   std::size_t dim() const { return 4 * n_large; }
 
@@ -95,7 +99,8 @@ CholeskyEri<std::complex<double>> rkbCholeskyToMoFused(const std::vector<BasisFu
                                                         const Matrix<double>& large_transform,
                                                         const Matrix<std::complex<double>>& c_dhf,
                                                         std::size_t n_negative, double threshold, bool on_demand,
-                                                        CholeskyCheckReport* report = nullptr);
+                                                        CholeskyCheckReport* report = nullptr,
+                                                        const GauntFactors* gaunt = nullptr);
 
 }  // namespace rerdmft
 

@@ -1,8 +1,10 @@
 #include "RiMoEri.h"
+#include "RkbGaunt.h"
 
 #include <cblas.h>
 #include <omp.h>
 
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 
@@ -81,6 +83,18 @@ RiMoEri buildRiMoEri(const RiDirectEriSource& eri, const Matrix<C>& c_ukb) {
     const Matrix<double>& eri3_block = (f < 2) ? eri.eri3_LL : eri.eri3_SS;
     const Matrix<C> b_block = transformBlock(eri3_block, fsize[fu], c_block, n_total);
     for (std::size_t i = 0; i < n_aux * n_total * n_total; ++i) b_full.data()[i] += b_block.data()[i];
+  }
+  if (eri.eri3_LS.rows() > 0) {
+    // Dirac-Coulomb-Gaunt: the 3*n_aux Gaunt current channels W^k_P enter the integral with a MINUS sign,
+    // -sum W(A,C) W(B,D) = sum (iW)(A,C) (iW)(B,D), and b_ is contracted BILINEARLY (no conjugate), so the channels are simply
+    // appended as rows i*W: every consumer of b_ (operator(), rotated, positiveBlock, the GEMM Fock/Hessian kernels) then sees the
+    // total V_C + V_G with no change.
+    const Matrix<C> w = rkbGauntPairVectors(eri.eri3_LS, c_ukb, nl, ns, 0, eri.eri3_LS.rows());
+    Matrix<C> b_all(n_aux + w.rows(), n_total * n_total, C{});
+    std::copy(b_full.data(), b_full.data() + n_aux * n_total * n_total, b_all.data());
+    const C im(0.0, 1.0);
+    for (std::size_t i = 0; i < w.rows() * n_total * n_total; ++i) b_all.data()[n_aux * n_total * n_total + i] = im * w.data()[i];
+    return RiMoEri(n_total, std::move(b_all));
   }
   return RiMoEri(n_total, std::move(b_full));
 }

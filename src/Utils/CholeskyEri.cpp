@@ -48,11 +48,31 @@ CholeskyEri<T> CholeskyEri<T>::fromVectors(const std::vector<Matrix<T>>& vectors
 }
 
 template <typename T>
+CholeskyEri<T> CholeskyEri<T>::withNegative(const std::vector<Matrix<T>>& negative) const {
+  if (negative.empty()) return *this;
+  CholeskyEri out;
+  out.n_ = n_;
+  out.nchol_ = nchol_ + negative.size();
+  out.nneg_ = nneg_ + negative.size();
+  if (nneg_ != 0) throw std::runtime_error("CholeskyEri::withNegative: negative vectors already present");
+  out.w_.assign(n_ * n_ * out.nchol_, T{});
+  for (std::size_t xy = 0; xy < n_ * n_; ++xy) {
+    std::copy(&w_[xy * nchol_], &w_[xy * nchol_] + nchol_, &out.w_[xy * out.nchol_]);
+    for (std::size_t l = 0; l < negative.size(); ++l) {
+      if (negative[l].rows() != n_ || negative[l].cols() != n_) throw std::runtime_error("CholeskyEri::withNegative: inconsistent vector dimensions");
+      out.w_[xy * out.nchol_ + nchol_ + l] = negative[l].data()[xy];
+    }
+  }
+  return out;
+}
+
+template <typename T>
 CholeskyEri<T> CholeskyEri<T>::restricted(std::size_t offset) const {
   if (offset > n_) throw std::runtime_error("CholeskyEri::restricted: offset exceeds the dimension");
   CholeskyEri out;
   out.n_ = n_ - offset;
   out.nchol_ = nchol_;
+  out.nneg_ = nneg_;
   out.w_.assign(out.n_ * out.n_ * nchol_, T{});
   for (std::size_t x = 0; x < out.n_; ++x)
     for (std::size_t y = 0; y < out.n_; ++y)
@@ -66,7 +86,9 @@ T CholeskyEri<T>::operator()(std::size_t a, std::size_t b, std::size_t c, std::s
   const T* left = &w_[(c * n_ + a) * nchol_];
   const T* right = &w_[(b * n_ + d) * nchol_];
   T sum{};
-  for (std::size_t l = 0; l < nchol_; ++l) sum += left[l] * conjugate(right[l]);
+  const std::size_t npos = nchol_ - nneg_;
+  for (std::size_t l = 0; l < npos; ++l) sum += left[l] * conjugate(right[l]);
+  for (std::size_t l = npos; l < nchol_; ++l) sum -= left[l] * conjugate(right[l]);
   return sum;
 }
 
@@ -78,6 +100,7 @@ CholeskyEri<T> CholeskyEri<T>::rotated(const Matrix<T>& u) const {
   CholeskyEri out;
   out.n_ = n_;
   out.nchol_ = nchol_;
+  out.nneg_ = nneg_;
   out.w_.assign(w_.size(), T{});
 #pragma omp parallel for
   for (std::size_t l = 0; l < nchol_; ++l) {

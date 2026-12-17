@@ -82,7 +82,7 @@ Matrix<C> ukbPccdFockMatrix(const Matrix<C>& h_rkb, const UkbDirectEriSource& er
     const std::size_t qbar = pair_of[q];
     const Matrix<C> m_h_row = c_ukb_dagger * (build.j[q] * c_ukb);
     const Matrix<C> m_x_row = c_ukb_dagger * (build.k[q] * c_ukb);
-    const Matrix<C> m_l_row = c_ukb_t * (build.k[n_total + q] * c_ukb);
+    const Matrix<C> m_l_row = c_ukb_t * (build.kPair(n_total + q) * c_ukb);
     for (std::size_t p = 0; p < n_total; ++p) {
       f(p, q) = C(occupations[q]) * h_mo(q, p) + m_h_row(q, p) - m_x_row(q, p) + C(2.0) * m_l_row(qbar, p);
     }

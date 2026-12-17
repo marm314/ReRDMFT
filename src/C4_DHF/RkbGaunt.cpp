@@ -1,0 +1,389 @@
+#include "RkbGaunt.h"
+
+#include "ElectronRepulsion.h"
+
+#include <cblas.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <stdexcept>
+#include <vector>
+
+namespace rerdmft {
+
+namespace {
+using C = std::complex<double>;
+
+// Pauli matrices sigma_k, k = 0,1,2 (x,y,z).
+const std::array<std::array<std::array<C, 2>, 2>, 3>& pauli() {
+  static const std::array<std::array<std::array<C, 2>, 2>, 3> p = {{
+      {{{C(0, 0), C(1, 0)}, {C(1, 0), C(0, 0)}}},
+      {{{C(0, 0), C(0, -1)}, {C(0, 1), C(0, 0)}}},
+      {{{C(1, 0), C(0, 0)}, {C(0, 0), C(-1, 0)}}},
+  }};
+  return p;
+}
+}  // namespace
+
+SymmetricEri<std::complex<double>> rkbGauntTwoElectronIntegrals(const Matrix<double>& t_ls,
+                                                                 const Matrix<std::complex<double>>& v_total,
+                                                                 std::size_t nl, std::size_t ns) {
+  const std::size_t npair = nl * ns;
+  const std::size_t n = v_total.cols();
+  if (t_ls.rows() != npair || t_ls.cols() != npair) {
+    throw std::runtime_error("rkbGauntTwoElectronIntegrals: the LS tensor is not (nl*ns) x (nl*ns)");
+  }
+  if (v_total.rows() != 2 * nl + 2 * ns) {
+    throw std::runtime_error("rkbGauntTwoElectronIntegrals: v_total must have 2*nl + 2*ns rows (UKB basis [La, Lb, Sa, Sb])");
+  }
+  const std::size_t n2 = n * n;
+
+  Matrix<C> tc(npair, npair);
+  for (std::size_t i = 0; i < npair; ++i)
+    for (std::size_t j = 0; j < npair; ++j) tc(i, j) = C(t_ls(i, j), 0.0);
+
+  // G(AC, BD) = <AB|CD>_G accumulated over k = x,y,z.
+  Matrix<C> g(n2, n2, C{});
+  Matrix<C> om(n2, npair);
+  Matrix<C> z(n2, npair);
+  for (std::size_t k = 0; k < 3; ++k) {
+    const auto& sg = pauli()[k];
+    // Sk_sigma(a, C) = sum_s sigma^k_{sigma s} Vs_s(a, C): [sigma][a*n + C].
+    std::vector<C> sk(2 * ns * n, C{});
+#pragma omp parallel for
+    for (std::size_t a = 0; a < ns; ++a)
+      for (std::size_t c = 0; c < n; ++c)
+        for (std::size_t sigma = 0; sigma < 2; ++sigma) {
+          C acc{};
+          for (std::size_t s = 0; s < 2; ++s) acc += sg[sigma][s] * v_total(2 * nl + s * ns + a, c);
+          sk[(sigma * ns + a) * n + c] = acc;
+        }
+#pragma omp parallel for
+    for (std::size_t a_idx = 0; a_idx < n; ++a_idx) {
+      for (std::size_t c_idx = 0; c_idx < n; ++c_idx) {
+        C* row = &om(a_idx * n + c_idx, 0);
+        for (std::size_t mu = 0; mu < nl; ++mu)
+          for (std::size_t a = 0; a < ns; ++a) {
+            C acc{};
+            for (std::size_t sigma = 0; sigma < 2; ++sigma) {
+              acc += std::conj(v_total(sigma * nl + mu, a_idx)) * sk[(sigma * ns + a) * n + c_idx] +
+                     std::conj(sk[(sigma * ns + a) * n + a_idx]) * v_total(sigma * nl + mu, c_idx);
+            }
+            row[mu * ns + a] = acc;
+          }
+      }
+    }
+    // Z = Omega T ;  G -= Z Omega^T  (plain transpose: the second electron's current carries no conjugate).
+    const C one(1.0, 0.0), zero(0.0, 0.0), minus(-1.0, 0.0);
+    cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(n2), static_cast<int>(npair),
+                static_cast<int>(npair), &one, om.data(), static_cast<int>(npair), tc.data(),
+                static_cast<int>(npair), &zero, z.data(), static_cast<int>(npair));
+    cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasTrans, static_cast<int>(n2), static_cast<int>(n2),
+                static_cast<int>(npair), &minus, z.data(), static_cast<int>(npair), om.data(),
+                static_cast<int>(npair), &one, g.data(), static_cast<int>(n2));
+  }
+
+  // Into the unique-element store: <ab|cd> = G(a*n+c, b*n+d). Visiting a <= c, every (b,d) sets both stored orientations.
+  SymmetricEri<C> eri(n);
+  for (std::size_t a = 0; a < n; ++a)
+    for (std::size_t c = a; c < n; ++c)
+      for (std::size_t b = 0; b < n; ++b)
+        for (std::size_t d = 0; d < n; ++d) eri.set(a, b, c, d, g(a * n + c, b * n + d));
+  return eri;
+}
+
+Matrix<std::complex<double>> rkbGauntFockMatrix(const SymmetricEri<std::complex<double>>& eri,
+                                                 const Matrix<std::complex<double>>& p) {
+  const std::size_t n = eri.dim0();
+  if (p.rows() != n || p.cols() != n) throw std::runtime_error("rkbGauntFockMatrix: density dimension does not match the integrals");
+  Matrix<C> f(n, n, C{});
+#pragma omp parallel for collapse(2) schedule(dynamic)
+  for (std::size_t a = 0; a < n; ++a)
+    for (std::size_t c = 0; c < n; ++c) {
+      C acc{};
+      for (std::size_t b = 0; b < n; ++b)
+        for (std::size_t d = 0; d < n; ++d) acc += p(d, b) * (eri(a, b, c, d) - eri(a, b, d, c));
+      f(a, c) = acc;
+    }
+  return f;
+}
+
+
+GauntFactors buildGauntFactors(const std::vector<BasisFunction>& large_basis, const std::vector<BasisFunction>& small_basis,
+                               const Matrix<std::complex<double>>& v_total, double threshold) {
+  const std::size_t nl = large_basis.size(), ns = small_basis.size(), npair = nl * ns;
+  std::vector<double> diag(npair);
+#pragma omp parallel for schedule(dynamic)
+  for (std::size_t p = 0; p < npair; ++p) {
+    const BasisFunction& mu = large_basis[p / ns];
+    const BasisFunction& a = small_basis[p % ns];
+    diag[p] = twoElectronQuadruplet(mu, a, mu, a);
+  }
+  std::vector<std::vector<double>> rows;
+  std::vector<double> row(npair);
+  while (rows.size() < npair) {
+    std::size_t piv = 0;
+    for (std::size_t p = 1; p < npair; ++p)
+      if (diag[p] > diag[piv]) piv = p;
+    if (diag[piv] < threshold) break;
+    const BasisFunction& mu_p = large_basis[piv / ns];
+    const BasisFunction& a_p = small_basis[piv % ns];
+#pragma omp parallel for schedule(dynamic)
+    for (std::size_t q = 0; q < npair; ++q) row[q] = twoElectronQuadruplet(mu_p, a_p, large_basis[q / ns], small_basis[q % ns]);
+    for (const auto& prev : rows) {
+      const double f = prev[piv];
+      if (f != 0.0)
+        for (std::size_t q = 0; q < npair; ++q) row[q] -= f * prev[q];
+    }
+    const double inv = 1.0 / std::sqrt(diag[piv]);
+    for (std::size_t q = 0; q < npair; ++q) row[q] *= inv;
+    for (std::size_t q = 0; q < npair; ++q) diag[q] -= row[q] * row[q];
+    diag[piv] = 0.0;
+    rows.push_back(row);
+  }
+  GauntFactors g;
+  g.nl = nl;
+  g.ns = ns;
+  g.v_total = v_total;
+  g.x_fac = Matrix<double>(rows.size(), npair, 0.0);
+  for (std::size_t l = 0; l < rows.size(); ++l) std::copy(rows[l].begin(), rows[l].end(), g.x_fac.data() + l * npair);
+  return g;
+}
+
+Matrix<std::complex<double>> rkbGauntPairVectors(const Matrix<double>& x_fac, const Matrix<std::complex<double>>& c_ukb,
+                                                  std::size_t nl, std::size_t ns, std::size_t first, std::size_t count) {
+  const std::size_t n = c_ukb.cols();
+  if (c_ukb.rows() != 2 * nl + 2 * ns) throw std::runtime_error("rkbGauntPairVectors: c_ukb must have 2*nl + 2*ns rows");
+  if (x_fac.cols() != nl * ns) throw std::runtime_error("rkbGauntPairVectors: factor width is not nl*ns");
+  if (first + count > x_fac.rows()) throw std::runtime_error("rkbGauntPairVectors: chunk exceeds the number of factors");
+  Matrix<C> out(3 * count, n * n, C{});
+  if (count == 0 || n == 0) return out;
+
+  // Vl_stack = [Vl_alpha; Vl_beta] (2nl x n), contiguous rows 0 .. 2nl of c_ukb.
+  const C one(1.0, 0.0), zero(0.0, 0.0);
+  for (std::size_t k = 0; k < 3; ++k) {
+    const auto& sg = pauli()[k];
+    // Sk_sigma(a, C) = sum_s sigma^k_{sigma s} Vs_s(a, C), stacked [sigma][a][C]: (2ns x n).
+    Matrix<C> sk(2 * ns, n, C{});
+    for (std::size_t sigma = 0; sigma < 2; ++sigma)
+      for (std::size_t a = 0; a < ns; ++a)
+        for (std::size_t c = 0; c < n; ++c) {
+          C acc{};
+          for (std::size_t s = 0; s < 2; ++s) acc += sg[sigma][s] * c_ukb(2 * nl + s * ns + a, c);
+          sk(sigma * ns + a, c) = acc;
+        }
+    Matrix<C> t1(2 * nl, n);
+    Matrix<C> m(n, n);
+    Matrix<C> xc(nl, ns);
+    for (std::size_t l = 0; l < count; ++l) {
+      const double* xl = x_fac.data() + (first + l) * nl * ns;
+      for (std::size_t i = 0; i < nl * ns; ++i) xc.data()[i] = C(xl[i], 0.0);
+      // T1_sigma = X_L Sk_sigma  (nl x ns)(ns x n) -> rows sigma*nl .. of t1.
+      for (std::size_t sigma = 0; sigma < 2; ++sigma)
+        cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(nl), static_cast<int>(n), static_cast<int>(ns),
+                    &one, xc.data(), static_cast<int>(ns), sk.data() + sigma * ns * n, static_cast<int>(n), &zero,
+                    t1.data() + sigma * nl * n, static_cast<int>(n));
+      // M = Vl_stack^dagger T1_stack : (n x 2nl)(2nl x n).
+      cblas_zgemm(CblasRowMajor, CblasConjTrans, CblasNoTrans, static_cast<int>(n), static_cast<int>(n),
+                  static_cast<int>(2 * nl), &one, c_ukb.data(), static_cast<int>(n), t1.data(), static_cast<int>(n), &zero,
+                  m.data(), static_cast<int>(n));
+      C* row = out.data() + (k * count + l) * n * n;
+      for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j) row[i * n + j] = m(i, j) + std::conj(m(j, i));
+    }
+  }
+  return out;
+}
+
+Matrix<std::complex<double>> rkbGauntFockFromFactors(const Matrix<double>& x_fac, const Matrix<std::complex<double>>& v_total,
+                                                      std::size_t nl, std::size_t ns,
+                                                      const Matrix<std::complex<double>>& p) {
+  const std::size_t n = v_total.cols();
+  if (p.rows() != n || p.cols() != n) throw std::runtime_error("rkbGauntFockFromFactors: density dimension does not match v_total");
+  const std::size_t n_fac = x_fac.rows();
+  Matrix<C> f(n, n, C{});
+  if (n_fac == 0) return f;
+  // Chunk so that the 3*chunk W matrices stay around 256 MB.
+  const std::size_t bytes_per_l = 3 * n * n * sizeof(C);
+  const std::size_t chunk = std::max<std::size_t>(1, std::min<std::size_t>(n_fac, (256ull << 20) / std::max<std::size_t>(1, bytes_per_l)));
+  const C one(1.0, 0.0), zero(0.0, 0.0);
+  Matrix<C> wp(n, n), wpw(n, n);
+  for (std::size_t first = 0; first < n_fac; first += chunk) {
+    const std::size_t count = std::min(chunk, n_fac - first);
+    const Matrix<C> w = rkbGauntPairVectors(x_fac, v_total, nl, ns, first, count);
+    for (std::size_t r = 0; r < 3 * count; ++r) {
+      const C* wr = w.data() + r * n * n;
+      // J: Tr(W P) = sum_{BD} W(B,D) P(D,B).
+      C tr{};
+      for (std::size_t b = 0; b < n; ++b)
+        for (std::size_t d = 0; d < n; ++d) tr += wr[b * n + d] * p(d, b);
+      // K: W P W.
+      cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(n), static_cast<int>(n), static_cast<int>(n), &one,
+                  wr, static_cast<int>(n), p.data(), static_cast<int>(n), &zero, wp.data(), static_cast<int>(n));
+      cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, static_cast<int>(n), static_cast<int>(n), static_cast<int>(n), &one,
+                  wp.data(), static_cast<int>(n), wr, static_cast<int>(n), &zero, wpw.data(), static_cast<int>(n));
+      for (std::size_t i = 0; i < n * n; ++i) f.data()[i] -= wr[i] * tr - wpw.data()[i];
+    }
+  }
+  return f;
+}
+
+Matrix<std::complex<double>> ukbGauntFockDirect(const std::vector<BasisFunction>& large_basis,
+                                                 const std::vector<BasisFunction>& small_basis,
+                                                 const Matrix<std::complex<double>>& p) {
+  const std::size_t nl = large_basis.size(), ns = small_basis.size(), npair = nl * ns, n = 2 * nl + 2 * ns;
+  if (p.rows() != n || p.cols() != n) throw std::runtime_error("ukbGauntFockDirect: density must be (2nl+2ns) square");
+  // UKB index of (type, spin, spatial x): Large [s*nl + x], Small [2nl + s*ns + x].
+  const auto li = [&](std::size_t s, std::size_t x) { return s * nl + x; };
+  const auto si = [&](std::size_t s, std::size_t x) { return 2 * nl + s * ns + x; };
+
+  int n_threads = 1;
+#ifdef _OPENMP
+  n_threads = omp_get_max_threads();
+#endif
+  std::vector<Matrix<C>> local(static_cast<std::size_t>(n_threads), Matrix<C>(n, n, C{}));
+
+  // Adds the contributions of one T value t = (chi_mu s_a | chi_nu s_b) with pair P = (mu,a) as the first pair and Q = (nu,b) as the second.
+  const auto accumulate = [&](Matrix<C>& f, std::size_t mu, std::size_t a, std::size_t nu, std::size_t b, double t) {
+    // index of the member of a pair: orientation o = 0 -> (first = Large, second = Small), o = 1 -> (first = Small, second = Large).
+    const auto first = [&](int o, std::size_t s, std::size_t xl, std::size_t xs) { return o == 0 ? li(s, xl) : si(s, xs); };
+    const auto second = [&](int o, std::size_t s, std::size_t xl, std::size_t xs) { return o == 0 ? si(s, xs) : li(s, xl); };
+    for (int op = 0; op < 2; ++op)
+      for (int oq = 0; oq < 2; ++oq) {
+        // Hartree-like: (u1,u3) = pair P (orientation op), (u2,u4) = pair Q (orientation oq).
+        // F(u1(s1),u3(s3)) -= t (2 P(u4(s1),u2(s3)) - d_{s1s3} sum_s P(u4(s),u2(s))).
+        {
+          C tr{};
+          for (std::size_t s = 0; s < 2; ++s) tr += p(second(oq, s, nu, b), first(oq, s, nu, b));  // P(u4(s), u2(s))
+          for (std::size_t s1 = 0; s1 < 2; ++s1)
+            for (std::size_t s3 = 0; s3 < 2; ++s3) {
+              const C pv = p(second(oq, s1, nu, b), first(oq, s3, nu, b));  // P(u4(s1), u2(s3))
+              f(first(op, s1, mu, a), second(op, s3, mu, a)) -= t * (2.0 * pv - (s1 == s3 ? tr : C{}));
+            }
+        }
+        // Exchange-like: (u1,u4) = pair P (orientation op), (u2,u3) = pair Q (orientation oq).
+        // F(u1(s1),u3(s3)) += t (2 d_{s1s3} sum_s P(u4(s),u2(s)) - P(u4(s1),u2(s3))).
+        {
+          C tr{};
+          for (std::size_t s = 0; s < 2; ++s) tr += p(second(op, s, mu, a), first(oq, s, nu, b));  // P(u4(s), u2(s))
+          for (std::size_t s1 = 0; s1 < 2; ++s1)
+            for (std::size_t s3 = 0; s3 < 2; ++s3) {
+              const C pv = p(second(op, s1, mu, a), first(oq, s3, nu, b));  // P(u4(s1), u2(s3))
+              f(first(op, s1, mu, a), second(oq, s3, nu, b)) += t * ((s1 == s3 ? 2.0 * tr : C{}) - pv);
+            }
+        }
+      }
+  };
+
+#pragma omp parallel
+  {
+    int tid = 0;
+#ifdef _OPENMP
+    tid = omp_get_thread_num();
+#endif
+    Matrix<C>& f = local[static_cast<std::size_t>(tid)];
+#pragma omp for schedule(dynamic)
+    for (std::size_t pp = 0; pp < npair; ++pp) {
+      const std::size_t mu = pp / ns, a = pp % ns;
+      for (std::size_t qq = pp; qq < npair; ++qq) {
+        const std::size_t nu = qq / ns, b = qq % ns;
+        const double t = twoElectronQuadruplet(large_basis[mu], small_basis[a], large_basis[nu], small_basis[b]);
+        accumulate(f, mu, a, nu, b, t);
+        if (qq != pp) accumulate(f, nu, b, mu, a, t);
+      }
+    }
+  }
+  Matrix<C> out(n, n, C{});
+  for (const auto& f : local)
+    for (std::size_t i = 0; i < n * n; ++i) out.data()[i] += f.data()[i];
+  return out;
+}
+
+Matrix<std::complex<double>> rkbGauntFockDirect(const std::vector<BasisFunction>& large_basis,
+                                                 const std::vector<BasisFunction>& small_basis,
+                                                 const Matrix<std::complex<double>>& v_total,
+                                                 const Matrix<std::complex<double>>& density_rkb) {
+  const Matrix<C> p_ukb = v_total * (density_rkb * dagger(v_total));
+  return dagger(v_total) * (ukbGauntFockDirect(large_basis, small_basis, p_ukb) * v_total);
+}
+
+void ukbGauntGenFockAdd(const std::vector<BasisFunction>& large_basis, const std::vector<BasisFunction>& small_basis,
+                        const std::vector<Matrix<std::complex<double>>>& densities,
+                        std::vector<Matrix<std::complex<double>>>& j, std::vector<Matrix<std::complex<double>>>& k2,
+                        std::vector<Matrix<std::complex<double>>>& k1) {
+  const std::size_t nl = large_basis.size(), ns = small_basis.size(), npair = nl * ns, n = 2 * nl + 2 * ns;
+  const std::size_t nd = densities.size();
+  if (j.size() != nd || k2.size() != nd || k1.size() != nd) throw std::runtime_error("ukbGauntGenFockAdd: output lists must match the densities");
+  const auto li = [&](std::size_t s, std::size_t x) { return s * nl + x; };
+  const auto si = [&](std::size_t s, std::size_t x) { return 2 * nl + s * ns + x; };
+  const auto first = [&](int o, std::size_t s, std::size_t xl, std::size_t xs) { return o == 0 ? li(s, xl) : si(s, xs); };
+  const auto second = [&](int o, std::size_t s, std::size_t xl, std::size_t xs) { return o == 0 ? si(s, xs) : li(s, xl); };
+
+  // One T value t = (chi_mu s_a | chi_nu s_b), pair P = (mu,a) first, Q = (nu,b) second, contracted with ONE density.
+  const auto accumulate = [&](const Matrix<C>& d, Matrix<C>& jj, Matrix<C>& kk2, Matrix<C>& kk1, std::size_t mu, std::size_t a,
+                              std::size_t nu, std::size_t b, double t) {
+    for (int op = 0; op < 2; ++op)
+      for (int oq = 0; oq < 2; ++oq) {
+        // J: (u1,u3) = P(op), (u2,u4) = Q(oq):  J(u1(s1),u3(s3)) -= t (2 D(u4(s1),u2(s3)) - d_{s1s3} sum_s D(u4(s),u2(s))).
+        {
+          C tr{};
+          for (std::size_t s = 0; s < 2; ++s) tr += d(second(oq, s, nu, b), first(oq, s, nu, b));
+          for (std::size_t s1 = 0; s1 < 2; ++s1)
+            for (std::size_t s3 = 0; s3 < 2; ++s3) {
+              const C dv = d(second(oq, s1, nu, b), first(oq, s3, nu, b));
+              jj(first(op, s1, mu, a), second(op, s3, mu, a)) -= t * (2.0 * dv - (s1 == s3 ? tr : C{}));
+            }
+        }
+        // K2: (u1,u4) = P(op), (u2,u3) = Q(oq):  K2(u1(s1),u3(s3)) -= t (2 d_{s1s3} sum_s D(u4(s),u2(s)) - D(u4(s1),u2(s3))).
+        {
+          C tr{};
+          for (std::size_t s = 0; s < 2; ++s) tr += d(second(op, s, mu, a), first(oq, s, nu, b));
+          for (std::size_t s1 = 0; s1 < 2; ++s1)
+            for (std::size_t s3 = 0; s3 < 2; ++s3) {
+              const C dv = d(second(op, s1, mu, a), first(oq, s3, nu, b));
+              kk2(first(op, s1, mu, a), second(oq, s3, nu, b)) -= t * ((s1 == s3 ? 2.0 * tr : C{}) - dv);
+            }
+        }
+        // K1: (u1,u3) = P(op), (u2,u4) = Q(oq):  K1(u1(s1),u2(s2)) -= t (2 D(u3(s2),u4(s1)) - D(u3(s1),u4(s2))).
+        for (std::size_t s1 = 0; s1 < 2; ++s1)
+          for (std::size_t s2 = 0; s2 < 2; ++s2) {
+            const C v = 2.0 * d(second(op, s2, mu, a), second(oq, s1, nu, b)) - d(second(op, s1, mu, a), second(oq, s2, nu, b));
+            kk1(first(op, s1, mu, a), first(oq, s2, nu, b)) -= t * v;
+          }
+      }
+  };
+
+  // Row batches of the (P,Q) triangle: T computed once per batch (parallel over quadruplets), then contracted with every density
+  // (parallel over densities: each owns its own accumulators, no reduction).
+  const std::size_t batch = std::max<std::size_t>(1, std::min<std::size_t>(npair, (64ull << 20) / std::max<std::size_t>(1, npair * sizeof(double))));
+  std::vector<double> tb(batch * npair);
+  for (std::size_t p0 = 0; p0 < npair; p0 += batch) {
+    const std::size_t rows = std::min(batch, npair - p0);
+#pragma omp parallel for collapse(2) schedule(dynamic, 16)
+    for (std::size_t r = 0; r < rows; ++r)
+      for (std::size_t qq = 0; qq < npair; ++qq) {
+        const std::size_t pp = p0 + r;
+        if (qq < pp) continue;
+        tb[r * npair + qq] = twoElectronQuadruplet(large_basis[pp / ns], small_basis[pp % ns], large_basis[qq / ns], small_basis[qq % ns]);
+      }
+#pragma omp parallel for schedule(dynamic)
+    for (std::size_t k = 0; k < nd; ++k) {
+      for (std::size_t r = 0; r < rows; ++r) {
+        const std::size_t pp = p0 + r, mu = pp / ns, a = pp % ns;
+        for (std::size_t qq = pp; qq < npair; ++qq) {
+          const std::size_t nu = qq / ns, b = qq % ns;
+          const double t = tb[r * npair + qq];
+          accumulate(densities[k], j[k], k2[k], k1[k], mu, a, nu, b, t);
+          if (qq != pp) accumulate(densities[k], j[k], k2[k], k1[k], nu, b, mu, a, t);
+        }
+      }
+    }
+  }
+  (void)n;
+}
+
+}  // namespace rerdmft

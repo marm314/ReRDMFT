@@ -56,6 +56,15 @@ Matrix<double> threeCenterIntegralsRaw(const std::vector<BasisFunction>& basis,
 // (same DIRAC-LOWGEN-style treatment this project already uses for AO overlaps elsewhere) rather
 // than kept-and-inverted. Shared by every `basis` this aux_basis fits (e.g. both the Large-only
 // and Small-only RI tensors below), so it is built ONCE and passed into riThreeCenterTensor.
+// (p q | P) for p drawn from `basis_p` and q from `basis_q` (two DIFFERENT bases, e.g. Large and Small -- the Gaunt interaction's
+// pair densities chi_mu s_a), P from `aux_basis`. No p<->q symmetry exists, so every (p,q) pair is evaluated. Aux-major,
+// shape (aux_basis.size(), basis_p.size()*basis_q.size()), entry (P, p*basis_q.size()+q).
+Matrix<double> threeCenterIntegralsMixed(const std::vector<BasisFunction>& basis_p, const std::vector<BasisFunction>& basis_q,
+                                          const std::vector<BasisFunction>& aux_basis);
+// Metric-orthogonalized version of threeCenterIntegralsMixed: transpose(metric_x) * raw, shape (metric_x.cols(), np*nq).
+Matrix<double> riThreeCenterTensorMixed(const std::vector<BasisFunction>& basis_p, const std::vector<BasisFunction>& basis_q,
+                                         const std::vector<BasisFunction>& aux_basis, const Matrix<double>& metric_x);
+
 Matrix<double> auxMetricOrthogonalization(const std::vector<BasisFunction>& aux_basis,
                                            double threshold = 1e-10, RankReductionReport* report = nullptr);
 

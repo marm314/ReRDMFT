@@ -349,6 +349,14 @@ test_ukb_fock_direct: $(BUILD_DIR)/test_ukb_fock_direct
 $(BUILD_DIR)/test_ukb_fock_direct: tests/test_ukb_fock_direct.cpp $(filter-out $(BUILD_DIR)/main.o,$(OBJS)) | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ $^ $(LDLIBS)
 
+# Validates the dense Gaunt two-electron integrals (C4_DHF/RkbGaunt.h) against an independent brute-force evaluation.
+.PHONY: test_gaunt_dense
+test_gaunt_dense: $(BUILD_DIR)/test_gaunt_dense
+	./$(BUILD_DIR)/test_gaunt_dense
+
+$(BUILD_DIR)/test_gaunt_dense: tests/test_gaunt_dense.cpp $(filter-out $(BUILD_DIR)/main.o,$(OBJS)) | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ $^ $(LDLIBS)
+
 # Validates the cross-RKB-flavor J fix (RkbCholesky.cpp's small_cross/jm_cross/rkbCholeskyToMo
 # additions) against the already-fixed dense RkbTwoElectronTensor path, on LiH/6-31G.
 .PHONY: test_rkb_cholesky_cross_flavor

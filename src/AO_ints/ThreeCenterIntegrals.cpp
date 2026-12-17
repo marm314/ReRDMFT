@@ -183,6 +183,41 @@ Matrix<double> threeCenterIntegralsRaw(const std::vector<BasisFunction>& basis,
   return raw;
 }
 
+Matrix<double> threeCenterIntegralsMixed(const std::vector<BasisFunction>& basis_p, const std::vector<BasisFunction>& basis_q,
+                                          const std::vector<BasisFunction>& aux_basis) {
+  const std::size_t np = basis_p.size(), nq = basis_q.size();
+  const std::size_t n_aux = aux_basis.size();
+  const std::vector<ShellInfo> aux_shells = groupIntoShells(aux_basis);
+  Matrix<double> raw(n_aux, np * nq, 0.0);
+
+#pragma omp parallel for schedule(dynamic)
+  for (std::size_t p = 0; p < np; ++p) {
+    for (std::size_t q = 0; q < nq; ++q) {
+      for (const ShellInfo& aux_shell : aux_shells) {
+        const std::vector<double> values = threeCenterPairAuxShell(basis_p[p], basis_q[q], aux_basis, aux_shell);
+        for (std::size_t k = 0; k < aux_shell.count; ++k) raw(aux_shell.first + k, p * nq + q) = values[k];
+      }
+    }
+  }
+  return raw;
+}
+
+Matrix<double> riThreeCenterTensorMixed(const std::vector<BasisFunction>& basis_p, const std::vector<BasisFunction>& basis_q,
+                                         const std::vector<BasisFunction>& aux_basis, const Matrix<double>& metric_x) {
+  const Matrix<double> raw = threeCenterIntegralsMixed(basis_p, basis_q, aux_basis);
+  const std::size_t n_aux_raw = metric_x.rows();
+  const std::size_t n_aux_kept = metric_x.cols();
+  const std::size_t n2 = raw.cols();
+  if (raw.rows() != n_aux_raw) {
+    throw std::runtime_error("riThreeCenterTensorMixed: metric_x row count does not match the raw aux basis size");
+  }
+  Matrix<double> result(n_aux_kept, n2, 0.0);
+  cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, static_cast<int>(n_aux_kept), static_cast<int>(n2),
+              static_cast<int>(n_aux_raw), 1.0, metric_x.data(), static_cast<int>(n_aux_kept), raw.data(),
+              static_cast<int>(n2), 0.0, result.data(), static_cast<int>(n2));
+  return result;
+}
+
 Matrix<double> auxMetricOrthogonalization(const std::vector<BasisFunction>& aux_basis, double threshold,
                                            RankReductionReport* report) {
   return canonicalOrthogonalize(auxMetric(aux_basis), threshold, report);

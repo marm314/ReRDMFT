@@ -1,4 +1,5 @@
 #include "pCCD.h"
+#include "GauntMode.h"
 
 #include <algorithm>
 #include <cmath>
@@ -66,7 +67,11 @@ PccdCoefficients buildPccdCoefficients(const Matrix<T>& h, const Eri& eri,
 #pragma omp parallel for schedule(static)
   for (std::size_t p = 0; p < n; ++p) {
     const std::size_t rp = reps[p];
-    coeff.eps[p] = 2.0 * std::real(h(rp, rp)) + std::real(eri(rp, rp, rp, rp));
+    // Gaunt present: the two members of the pair interact through <p pbar|p pbar> - <p pbar|pbar p> (the Kramers-partner transition
+    // density, zero for Coulomb, is not zero for the current-current term); Coulomb-only: the plain self-Coulomb J_pp.
+    const double j_self = gauntMode() ? std::real(eri(rp, bar[p], rp, bar[p])) - std::real(eri(rp, bar[p], bar[p], rp))
+                                      : std::real(eri(rp, rp, rp, rp));
+    coeff.eps[p] = 2.0 * std::real(h(rp, rp)) + j_self;
   }
 
   // G_pq = K_pq + K_{p\bar q}, W_pq = 4 J_pq - 2 K_pq - 2 K_{p\bar q} (Eq. (coulomb)),
@@ -81,10 +86,18 @@ PccdCoefficients buildPccdCoefficients(const Matrix<T>& h, const Eri& eri,
     for (std::size_t q = p + 1; q < n; ++q) {
       const std::size_t rq = reps[q];
       const std::size_t rqbar = bar[q];
-      const double j_pq = std::real(eri(rp, rq, rp, rq));
+      double j_pq = std::real(eri(rp, rq, rp, rq));
       const double k_pq = std::real(eri(rp, rq, rq, rp));
       const double k_pqbar = std::real(eri(rp, rqbar, rqbar, rp));
-      const double g_pq = k_pq + k_pqbar;
+      double g_pq = k_pq + k_pqbar;
+      if (gauntMode()) {
+        // Gaunt present: J(p,qbar) != J(p,q) (opposite current), and the pair-transfer integral is the literal
+        // 1/2 Re[<p pb|q qb> + <pb p|qb q> - <p pb|qb q> - <pb p|q qb>] (= K_pq + K_pqbar for Coulomb integrals).
+        const std::size_t rpbar = bar[p];
+        j_pq = 0.5 * (j_pq + std::real(eri(rp, rqbar, rp, rqbar)));
+        g_pq = 0.5 * (std::real(eri(rp, rpbar, rq, rqbar)) + std::real(eri(rpbar, rp, rqbar, rq)) -
+                      std::real(eri(rp, rpbar, rqbar, rq)) - std::real(eri(rpbar, rp, rq, rqbar)));
+      }
       const double w_pq = 4.0 * j_pq - 2.0 * k_pq - 2.0 * k_pqbar;
       coeff.g(p, q) = g_pq;
       coeff.g(q, p) = g_pq;

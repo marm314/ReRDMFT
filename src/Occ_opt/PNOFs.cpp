@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <unordered_map>
 
+#include "GauntMode.h"
 #include "StringUtils.h"
 
 namespace rerdmft {
@@ -155,6 +156,51 @@ void pnofPiInterGnofPartials(double n_i, double n_j, double n_principal_i, doubl
 
   *f1 = dbase_dni + sign * dcross_dni;
   *f2 = dbase_dnpi + sign * dcross_dnpi;
+}
+
+// The per-geminal-pair integrals the PNOF shortcuts (energy, occupation gradient/Hessian) combine with the occupation-dependent
+// coefficients: J (Hartree), K and L (exchange, same and opposite Kramers/spin member of the first geminal) and M, the integral the
+// pairing function Pi multiplies. For Coulomb integrals M = K + L (L = 0 non-relativistically) and J = <ij|ij>; with the Gaunt
+// term present (GauntMode, relativistic) the Coulomb-only Kramers relations behind those are replaced by the literal geminal
+// averages, exactly the integrals the full two-RDM energy (buildPnofFullTwoRdm + hartreeExchangeEnergy) contracts:
+//   J = 1/2 Re[<ij|ij> + <ij~|ij~>]                    (partner of j has the opposite Gaunt current)
+//   M = 1/2 Re[<i i~|j j~> + <i~ i|j~ j> - <i i~|j~ j> - <i~ i|j j~>]
+//   diagonal (a == b) J = Re[<i i~|i i~> - <i i~|i~ i>]   (the two members of the geminal; the Kramers-partner transition density
+//                                                         vanishes for Coulomb but not for Gaunt)
+struct PnofPairIntegrals {
+  double J = 0.0, K = 0.0, L = 0.0, M = 0.0;
+};
+
+template <typename T, typename Eri>
+PnofPairIntegrals pnofPairIntegrals(const Eri& eri, const PnofGeminal& ga, const PnofGeminal& gb, bool same_geminal,
+                                     bool relativistic) {
+  PnofPairIntegrals out;
+  const std::size_t i = ga.i, ib = ga.ibar, j = gb.i, jb = gb.ibar;
+  if (gauntMode() && relativistic) {
+    if (same_geminal) {
+      out.J = realPartOf(eri(i, ib, i, ib)) - realPartOf(eri(i, ib, ib, i));
+      return out;
+    }
+    out.J = 0.5 * (realPartOf(eri(i, j, i, j)) + realPartOf(eri(i, jb, i, jb)));
+    out.K = realPartOf(eri(i, j, j, i));
+    out.L = realPartOf(eri(ib, j, j, ib));
+    out.M = 0.5 * (realPartOf(eri(i, ib, j, jb)) + realPartOf(eri(ib, i, jb, j)) - realPartOf(eri(i, ib, jb, j)) -
+                   realPartOf(eri(ib, i, j, jb)));
+    return out;
+  }
+  const T J_val = eri(i, j, i, j);
+  const T K_val = eri(i, j, j, i);
+  checkNegligibleImag(J_val, "J_ij");
+  checkNegligibleImag(K_val, "K_ij");
+  out.J = realPartOf(J_val);
+  out.K = realPartOf(K_val);
+  if (relativistic && !same_geminal) {
+    const T L_val = eri(ib, j, j, ib);
+    checkNegligibleImag(L_val, "L_ij");
+    out.L = realPartOf(L_val);
+  }
+  out.M = out.K + out.L;
+  return out;
 }
 
 }  // namespace
@@ -321,6 +367,15 @@ double pnofElectronicEnergy(PnofFunctional /*functional*/, const Matrix<T>& h,
   // `eq:Ep` diagonal Hartree term -- no separate diagonal term needed.
   for (std::size_t a = 0; a < n; ++a) {
     for (std::size_t b = 0; b < n; ++b) {
+      if (gauntMode() && relativistic) {
+        // Gaunt present: literal geminal-averaged integrals (see pnofPairIntegrals), same coefficient structure.
+        const PnofPairIntegrals q = pnofPairIntegrals<T>(eri, geminals[a], geminals[b], a == b, relativistic);
+        energy += two_rdm.two_rdm_h(a, b) * q.J;
+        if (a == b) continue;
+        energy -= two_rdm.two_rdm_x(a, b) * (q.K + q.L);
+        energy += two_rdm.two_rdm_l1(a, b) * q.M;
+        continue;
+      }
       const std::size_t i = geminals[a].i;
       const std::size_t j = geminals[b].i;
       const T J_val = eri(i, j, i, j);
@@ -356,6 +411,9 @@ double pnofElectronicEnergyDirect(PnofFunctional functional, const Matrix<T>& h,
   const std::size_t n = geminals.size();
   if (n == 0) {
     throw std::runtime_error("pnofElectronicEnergyDirect: no geminals given");
+  }
+  if (gauntMode() && relativistic) {
+    throw std::runtime_error("pnofElectronicEnergyDirect: this reference form uses Coulomb-only Kramers relations and is not Gaunt-aware");
   }
   const auto principal_occ = principalOccupationBySubspace(geminals, occupations);
 
@@ -507,30 +565,21 @@ std::vector<double> pnofOccupationGradient(PnofFunctional functional, const Matr
     const T J_ii = eri(i, i, i, i);
     checkNegligibleImag(h_ii, "h_ii");
     checkNegligibleImag(J_ii, "J_ii");
-    grad[a] += 2.0 * realPartOf(h_ii) + realPartOf(J_ii);
+    const double j_diag = (gauntMode() && relativistic)
+                              ? pnofPairIntegrals<T>(eri, geminals[a], geminals[a], true, relativistic).J
+                              : realPartOf(J_ii);
+    grad[a] += 2.0 * realPartOf(h_ii) + j_diag;
   }
 
   for (std::size_t a = 0; a < n; ++a) {
     for (std::size_t b = a + 1; b < n; ++b) {
-      const std::size_t i = geminals[a].i;
-      const std::size_t j = geminals[b].i;
-      const T J_val = eri(i, j, i, j);
-      const T K_val = eri(i, j, j, i);
-      checkNegligibleImag(J_val, "J_ij");
-      checkNegligibleImag(K_val, "K_ij");
-      const double J_ab = realPartOf(J_val);
-      const double K_ab = realPartOf(K_val);
-      double L_ab = 0.0;
-      if (relativistic) {
-        const T L_val = eri(geminals[a].ibar, j, j, geminals[a].ibar);
-        checkNegligibleImag(L_val, "L_ij");
-        L_ab = realPartOf(L_val);
-      }
+      const PnofPairIntegrals q = pnofPairIntegrals<T>(eri, geminals[a], geminals[b], false, relativistic);
+      const double J_ab = q.J, K_ab = q.K, L_ab = q.L;
 
       const double n_a = n_gem[a];
       const double n_b = n_gem[b];
       const bool same_subspace = geminals[a].subspace_id == geminals[b].subspace_id;
-      const double contrib = K_ab + (relativistic ? L_ab : 0.0);
+      const double contrib = q.M;  // the integral Pi multiplies (K + L for Coulomb integrals)
 
       // NOTE the overall factor of 2 throughout this block: the energy
       // sum (pnofElectronicEnergy) loops over BOTH ordered pairs (a,b)
@@ -609,21 +658,9 @@ Matrix<double> pnofOccupationHessian(PnofFunctional functional, const Matrix<T>&
 
   for (std::size_t a = 0; a < n; ++a) {
     for (std::size_t b = a + 1; b < n; ++b) {
-      const std::size_t i = geminals[a].i;
-      const std::size_t j = geminals[b].i;
-      const T J_val = eri(i, j, i, j);
-      const T K_val = eri(i, j, j, i);
-      checkNegligibleImag(J_val, "J_ij");
-      checkNegligibleImag(K_val, "K_ij");
-      const double J_ab = realPartOf(J_val);
-      const double K_ab = realPartOf(K_val);
-      double L_ab = 0.0;
-      if (relativistic) {
-        const T L_val = eri(geminals[a].ibar, j, j, geminals[a].ibar);
-        checkNegligibleImag(L_val, "L_ij");
-        L_ab = realPartOf(L_val);
-      }
-      const double contrib = K_ab + (relativistic ? L_ab : 0.0);
+      const PnofPairIntegrals q = pnofPairIntegrals<T>(eri, geminals[a], geminals[b], false, relativistic);
+      const double J_ab = q.J, K_ab = q.K, L_ab = q.L;
+      const double contrib = q.M;  // the integral Pi multiplies (K + L for Coulomb integrals)
 
       const double n_a = n_gem[a];
       const double n_b = n_gem[b];

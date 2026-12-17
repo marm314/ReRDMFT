@@ -153,6 +153,11 @@ class Input {
   // integral representation as the rest of the run (USE_RI by default, CHOLESKY, or dense unique elements).
   // For C4_SPINOR only the positive-energy spinors enter (no-pair).
   bool uccsd() const { return uccsd_; }
+  // Optional; defaults to FALSE. GAUNT TRUE adds the Gaunt interaction -(alpha_1.alpha_2)/r12 to the Coulomb repulsion in the
+  // C4_SPINOR (4-component) calculation: Dirac-Coulomb-Gaunt instead of Dirac-Coulomb. Needs C4_SPINOR TRUE; NON_RELATIVISTIC and X2C
+  // runs requested in the same input stay Coulomb-only. Works with every two-electron representation (dense, CHOLESKY, USE_RI,
+  // SCF_DIRECT_4C, FUNCTIONAL_DIRECT_4C) and with every stage (SCF, FUNCTIONAL/FULL_OPTIMIZATION, UCCSD, CASSCF, READ_RESTART, DEBUG).
+  bool gaunt() const { return gaunt_; }
   // Optional; defaults to false. CASSCF TRUE runs a complete-active-space SCF (src/MCSCF) right after the NON_REL / X2C /
   // C4_SPINOR SCF, starting from its orbitals: a determinant CI over CASSCF_ELECTRONS electrons in the CASSCF_SPINORS spinors just
   // above the (NELEC - CASSCF_ELECTRONS) lowest ones (energy order; 4C: positive-energy spinors only), with ADAM orbital rotations
@@ -703,6 +708,7 @@ class Input {
   bool aimpac_ = false;
   bool pccd_debug_ = false;
   bool uccsd_ = false;
+  bool gaunt_ = false;
   bool casscf_ = false;
   bool casci_ = false;
   bool casscf_4c_neg_ = false;

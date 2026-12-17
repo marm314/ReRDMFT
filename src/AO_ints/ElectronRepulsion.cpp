@@ -349,4 +349,25 @@ CrossPackedTwoElectronTensor twoElectronIntegralsCrossPacked(const std::vector<B
   return result;
 }
 
+Matrix<double> twoElectronIntegralsLargeSmall(const std::vector<BasisFunction>& large_basis,
+                                               const std::vector<BasisFunction>& small_basis) {
+  const std::size_t nl = large_basis.size();
+  const std::size_t ns = small_basis.size();
+  const std::size_t npair = nl * ns;
+  Matrix<double> t(npair, npair);
+  // Row P = (mu,a) owns T(P, Q) and T(Q, P) for every Q >= P: disjoint writes per thread (the same argument as
+  // twoElectronIntegrals), and twoElectronQuadruplet holds no shared state.
+#pragma omp parallel for schedule(dynamic)
+  for (std::size_t p = 0; p < npair; ++p) {
+    const BasisFunction& mu = large_basis[p / ns];
+    const BasisFunction& a = small_basis[p % ns];
+    for (std::size_t q = p; q < npair; ++q) {
+      const double value = twoElectronQuadruplet(mu, a, large_basis[q / ns], small_basis[q % ns]);
+      t(p, q) = value;
+      t(q, p) = value;
+    }
+  }
+  return t;
+}
+
 }  // namespace rerdmft

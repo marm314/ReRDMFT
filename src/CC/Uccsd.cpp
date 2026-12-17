@@ -88,7 +88,8 @@ inline cplx conjOf(cplx x) { return std::conj(x); }
 template <typename T>
 class CholeskyPairFactor : public CcPairFactor {
  public:
-  CholeskyPairFactor(const CholeskyEri<T>& eri, bool bra) : w_(eri.rawVectors()), n_(eri.dim0()), nchol_(eri.nVectors()), bra_(bra) {}
+  CholeskyPairFactor(const CholeskyEri<T>& eri, bool bra)
+      : w_(eri.rawVectors()), n_(eri.dim0()), nchol_(eri.nVectors()), npos_(eri.nVectors() - eri.nNegative()), bra_(bra) {}
   std::size_t nAux() const override { return nchol_; }
   void gather(const Idx& I, const Idx& J, cplx* out) const override {
     const std::size_t ni = I.size(), nj = J.size();
@@ -99,13 +100,13 @@ class CholeskyPairFactor : public CcPairFactor {
         const std::size_t y = bra_ ? I[static_cast<std::size_t>(i)] : J[j];
         const T* v = &w_[(x * n_ + y) * nchol_];
         for (std::size_t L = 0; L < nchol_; ++L)
-          out[L * ni * nj + static_cast<std::size_t>(i) * nj + j] = bra_ ? cplx(v[L]) : cplx(conjOf(v[L]));
+          out[L * ni * nj + static_cast<std::size_t>(i) * nj + j] = bra_ ? cplx(v[L]) : (L < npos_ ? cplx(conjOf(v[L])) : -cplx(conjOf(v[L])));
       }
   }
 
  private:
   const std::vector<T>& w_;
-  std::size_t n_, nchol_;
+  std::size_t n_, nchol_, npos_;  // vectors [npos_, nchol_) carry the negative (Gaunt) signature: applied on the ket side
   bool bra_;
 };
 

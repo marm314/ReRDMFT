@@ -2,6 +2,7 @@
 #define RERDMFT_C4_DHF_H
 
 #include <complex>
+#include <functional>
 #include <vector>
 
 #include "Input.h"
@@ -12,6 +13,11 @@
 #include "UkbFockMatrixRi.h"
 
 namespace rerdmft {
+
+// GAUNT TRUE: the Gaunt two-electron Fock contribution F^G[P] (C4_DHF/RkbGaunt.h) as a callback, added to the Coulomb Fock matrix of
+// every SCF iteration; empty = Dirac-Coulomb only. The SCF energy 1/2 Re Tr[P (h + F_C + F^G)] then includes the Gaunt energy,
+// reported separately as DiracHartreeFockResult::gaunt_energy.
+using GauntFockFn = std::function<Matrix<std::complex<double>>(const Matrix<std::complex<double>>&)>;
 
 // One SCF cycle's diagnostics: the one-body (Fock_ortho) eigenvalues
 // obtained by diagonalizing with X_full that iteration, plus the energy
@@ -46,6 +52,8 @@ struct DiracHartreeFockResult {
   // by the time-reversal symmetrization (0 = the SCF stayed time-reversal symmetric on its own;
   // a LARGE value means the unrestricted iteration was drifting toward a Kramers-broken solution).
   double max_density_asymmetry = 0.0;
+  // GAUNT TRUE only: 1/2 Re Tr[P F^G] of the final iteration (already contained in electronic_energy), 0 otherwise.
+  double gaunt_energy = 0.0;
 };
 
 // Runs the 4-component Dirac-Hartree-Fock (DHF) self-consistent field
@@ -89,7 +97,7 @@ DiracHartreeFockResult runDiracHartreeFockScf(
     const Matrix<std::complex<double>>& initial_density, int n_electrons,
     const std::vector<Atom>& geometry, double mixing, const Matrix<std::complex<double>>& overlap,
     int diis_size, int max_iterations = 100, double energy_tolerance = 1e-8,
-    double density_tolerance = 1e-6, bool kramers_restricted = true);
+    double density_tolerance = 1e-6, bool kramers_restricted = true, const GauntFockFn& gaunt_fock = GauntFockFn());
 
 // The same SCF with the Fock matrices built from the RKB Cholesky vectors (C4_DHF/RkbCholesky.h): no packed
 // RKB tensor is ever formed (CHOLESKY TRUE).
@@ -99,7 +107,7 @@ DiracHartreeFockResult runDiracHartreeFockScf(
     const Matrix<std::complex<double>>& initial_density, int n_electrons,
     const std::vector<Atom>& geometry, double mixing, const Matrix<std::complex<double>>& overlap,
     int diis_size, int max_iterations = 100, double energy_tolerance = 1e-8,
-    double density_tolerance = 1e-6, bool kramers_restricted = true);
+    double density_tolerance = 1e-6, bool kramers_restricted = true, const GauntFockFn& gaunt_fock = GauntFockFn());
 
 // SCF_DIRECT_4C: the same SCF with the Fock matrices built fully integral-direct (UKB/
 // UkbFockMatrixDirect.h's ukbFockTwoElectronDirect, via UkbDirectEriSource's own rkbFockMatrix
@@ -110,7 +118,7 @@ DiracHartreeFockResult runDiracHartreeFockScf(
     const Matrix<std::complex<double>>& initial_density, int n_electrons,
     const std::vector<Atom>& geometry, double mixing, const Matrix<std::complex<double>>& overlap,
     int diis_size, int max_iterations = 100, double energy_tolerance = 1e-8,
-    double density_tolerance = 1e-6, bool kramers_restricted = true);
+    double density_tolerance = 1e-6, bool kramers_restricted = true, const GauntFockFn& gaunt_fock = GauntFockFn());
 
 // RI_4C: the same SCF with the Fock matrices built from a pre-built RI (resolution-of-identity)
 // 3-center tensor (UKB/UkbFockMatrixRi.h's riFockTwoElectronDirect, via RiDirectEriSource's own
@@ -123,7 +131,7 @@ DiracHartreeFockResult runDiracHartreeFockScf(
     const Matrix<std::complex<double>>& initial_density, int n_electrons,
     const std::vector<Atom>& geometry, double mixing, const Matrix<std::complex<double>>& overlap,
     int diis_size, int max_iterations = 100, double energy_tolerance = 1e-8,
-    double density_tolerance = 1e-6, bool kramers_restricted = true);
+    double density_tolerance = 1e-6, bool kramers_restricted = true, const GauntFockFn& gaunt_fock = GauntFockFn());
 
 }  // namespace rerdmft
 

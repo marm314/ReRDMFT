@@ -163,7 +163,7 @@ Matrix<T> casTwoElectronOperator(const CholeskyEri<T>& eri, const Matrix<T>& rho
   gemv(true, static_cast<int>(n2), static_cast<int>(nl), w.data(), rho_t.data(), c.data());
   // conj(V).c = conj(V . conj(c))
   std::vector<T> jc(n2), cc(nl);
-  for (std::size_t l = 0; l < nl; ++l) cc[l] = conjugate(c[l]);
+  for (std::size_t l = 0; l < nl; ++l) cc[l] = (l < nl - eri.nNegative() ? T(1.0) : T(-1.0)) * conjugate(c[l]);  // negative-signature vectors: minus
   gemv(false, static_cast<int>(n2), static_cast<int>(nl), w.data(), cc.data(), jc.data());
 
   // Exchange: K(r,p) = sum_{L,k} w_k Y_k(r,L) conj(Y_k(p,L)),  Y_k(r,L) = sum_t conj(U_tk) V_L(t,r)
@@ -176,9 +176,13 @@ Matrix<T> casTwoElectronOperator(const CholeskyEri<T>& eri, const Matrix<T>& rho
     std::vector<T> y(nk * n * nl);
     gemm(Op::H, Op::N, static_cast<int>(nk), static_cast<int>(n * nl), static_cast<int>(n), 1.0, u.data(), static_cast<int>(nk),
          w.data(), static_cast<int>(n * nl), 0.0, y.data(), static_cast<int>(n * nl));
+    std::vector<T> ys(n * nl);
+    const std::size_t npos = nl - eri.nNegative();
     for (std::size_t k = 0; k < nk; ++k) {
       const T* yk = y.data() + k * n * nl;
-      gemm(Op::N, Op::H, static_cast<int>(n), static_cast<int>(n), static_cast<int>(nl), wk[k], yk, static_cast<int>(nl), yk,
+      for (std::size_t r = 0; r < n; ++r)
+        for (std::size_t l = 0; l < nl; ++l) ys[r * nl + l] = (l < npos ? T(1.0) : T(-1.0)) * yk[r * nl + l];  // sign on one side
+      gemm(Op::N, Op::H, static_cast<int>(n), static_cast<int>(n), static_cast<int>(nl), wk[k], yk, static_cast<int>(nl), ys.data(),
            static_cast<int>(nl), 1.0, k_mat.data(), static_cast<int>(n));
     }
   }
@@ -207,6 +211,11 @@ Matrix<T> casActiveCumulantFock(const CholeskyEri<T>& eri, const std::vector<std
   Matrix<T> tt(a2, nl);
   gemm(Op::N, Op::N, static_cast<int>(a2), static_cast<int>(nl), static_cast<int>(a2), 1.0, lam2.data(), static_cast<int>(a2),
        vat.data(), static_cast<int>(nl), 0.0, tt.data(), static_cast<int>(nl));
+  {
+    const std::size_t npos = nl - eri.nNegative();
+    for (std::size_t i = 0; i < a2; ++i)
+      for (std::size_t l = npos; l < nl; ++l) tt(i, l) = -tt(i, l);  // negative-signature vectors
+  }
   // Fc(p,q) = sum_r sum_L Wr(p,L) conj(Tt_r(q,L)),  F = conj(Fc),  Wr(p,L) = V_L(act[r], p)
   Matrix<T> fc(n, a, T{});
   for (std::size_t r = 0; r < a; ++r)
@@ -227,6 +236,11 @@ std::vector<T> casActiveIntegrals(const CholeskyEri<T>& eri, const std::vector<s
       std::copy_n(w.data() + (act[u] * n + act[t]) * nl, nl, pa.data() + (t * a + u) * nl);   // V_L(u,t)
       std::copy_n(w.data() + (act[t] * n + act[u]) * nl, nl, pb.data() + (t * a + u) * nl);   // V_L(v,w) rows reused below
     }
+  {
+    const std::size_t npos = nl - eri.nNegative();
+    for (std::size_t i = 0; i < a2; ++i)
+      for (std::size_t l = npos; l < nl; ++l) pb(i, l) = -pb(i, l);  // negative-signature vectors
+  }
   std::vector<T> out(a2 * a2);
   gemm(Op::N, Op::H, static_cast<int>(a2), static_cast<int>(a2), static_cast<int>(nl), 1.0, pa.data(), static_cast<int>(nl), pb.data(),
        static_cast<int>(nl), 0.0, out.data(), static_cast<int>(a2));

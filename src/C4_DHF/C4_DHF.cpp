@@ -49,7 +49,7 @@ DiracHartreeFockResult dhfScfImpl(
     const Matrix<std::complex<double>>& initial_density, int n_electrons,
     const std::vector<Atom>& geometry, double mixing, const Matrix<std::complex<double>>& overlap,
     int diis_size, int max_iterations, double energy_tolerance, double density_tolerance,
-    bool kramers_restricted) {
+    bool kramers_restricted, const GauntFockFn& gaunt_fock) {
   DiracHartreeFockResult result;
   result.nuclear_repulsion_energy = nuclearRepulsionEnergy(geometry);
 
@@ -78,7 +78,13 @@ DiracHartreeFockResult dhfScfImpl(
   Diis<std::complex<double>> diis(static_cast<std::size_t>(use_diis ? diis_size : 0));
 
   for (int iteration = 1; iteration <= max_iterations; ++iteration) {
-    const Matrix<std::complex<double>> fock = rkbFockMatrix(h_rkb, eri, p_current);
+    Matrix<std::complex<double>> fock = rkbFockMatrix(h_rkb, eri, p_current);
+    if (gaunt_fock) {
+      const Matrix<std::complex<double>> fock_gaunt = gaunt_fock(p_current);
+      result.gaunt_energy = 0.5 * traceOfProduct(p_current, fock_gaunt).real();
+      for (std::size_t i = 0; i < fock.rows(); ++i)
+        for (std::size_t j = 0; j < fock.cols(); ++j) fock(i, j) += fock_gaunt(i, j);
+    }
     // DIIS: extrapolate F (the first iteration has a single pair and returns F unchanged).
     const Matrix<std::complex<double>> fock_scf =
         use_diis ? diis.extrapolate(scfCommutatorError(fock, p_current, overlap), fock) : fock;
@@ -148,9 +154,9 @@ DiracHartreeFockResult runDiracHartreeFockScf(
     const Matrix<std::complex<double>>& initial_density, int n_electrons,
     const std::vector<Atom>& geometry, double mixing, const Matrix<std::complex<double>>& overlap,
     int diis_size, int max_iterations, double energy_tolerance, double density_tolerance,
-    bool kramers_restricted) {
+    bool kramers_restricted, const GauntFockFn& gaunt_fock) {
   return dhfScfImpl(h_rkb, eri, x_full, initial_density, n_electrons, geometry, mixing, overlap, diis_size,
-                    max_iterations, energy_tolerance, density_tolerance, kramers_restricted);
+                    max_iterations, energy_tolerance, density_tolerance, kramers_restricted, gaunt_fock);
 }
 
 DiracHartreeFockResult runDiracHartreeFockScf(
@@ -159,9 +165,9 @@ DiracHartreeFockResult runDiracHartreeFockScf(
     const Matrix<std::complex<double>>& initial_density, int n_electrons,
     const std::vector<Atom>& geometry, double mixing, const Matrix<std::complex<double>>& overlap,
     int diis_size, int max_iterations, double energy_tolerance, double density_tolerance,
-    bool kramers_restricted) {
+    bool kramers_restricted, const GauntFockFn& gaunt_fock) {
   return dhfScfImpl(h_rkb, eri, x_full, initial_density, n_electrons, geometry, mixing, overlap, diis_size,
-                    max_iterations, energy_tolerance, density_tolerance, kramers_restricted);
+                    max_iterations, energy_tolerance, density_tolerance, kramers_restricted, gaunt_fock);
 }
 
 DiracHartreeFockResult runDiracHartreeFockScf(
@@ -170,9 +176,9 @@ DiracHartreeFockResult runDiracHartreeFockScf(
     const Matrix<std::complex<double>>& initial_density, int n_electrons,
     const std::vector<Atom>& geometry, double mixing, const Matrix<std::complex<double>>& overlap,
     int diis_size, int max_iterations, double energy_tolerance, double density_tolerance,
-    bool kramers_restricted) {
+    bool kramers_restricted, const GauntFockFn& gaunt_fock) {
   return dhfScfImpl(h_rkb, eri, x_full, initial_density, n_electrons, geometry, mixing, overlap, diis_size,
-                    max_iterations, energy_tolerance, density_tolerance, kramers_restricted);
+                    max_iterations, energy_tolerance, density_tolerance, kramers_restricted, gaunt_fock);
 }
 
 DiracHartreeFockResult runDiracHartreeFockScf(
@@ -181,9 +187,9 @@ DiracHartreeFockResult runDiracHartreeFockScf(
     const Matrix<std::complex<double>>& initial_density, int n_electrons,
     const std::vector<Atom>& geometry, double mixing, const Matrix<std::complex<double>>& overlap,
     int diis_size, int max_iterations, double energy_tolerance, double density_tolerance,
-    bool kramers_restricted) {
+    bool kramers_restricted, const GauntFockFn& gaunt_fock) {
   return dhfScfImpl(h_rkb, eri, x_full, initial_density, n_electrons, geometry, mixing, overlap, diis_size,
-                    max_iterations, energy_tolerance, density_tolerance, kramers_restricted);
+                    max_iterations, energy_tolerance, density_tolerance, kramers_restricted, gaunt_fock);
 }
 
 }  // namespace rerdmft

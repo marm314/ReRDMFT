@@ -84,6 +84,9 @@ Matrix<std::complex<double>> riFockTwoElectronDirect(std::size_t nl, std::size_t
 struct RiDirectEriSource {
   std::size_t nl = 0, ns = 0;
   Matrix<double> eri3_LL, eri3_SS;
+  // GAUNT TRUE only: the metric-orthogonalized (Large-mu Small-a | P) tensor, shape (n_aux_kept, nl*ns), entry (P, mu*ns+a) --
+  // the real factors X_P of the Gaunt pair matrix T ~ sum_P X_P X_P^T (C4_DHF/RkbGaunt.h). Empty (0 rows) for Coulomb-only.
+  Matrix<double> eri3_LS;
   Matrix<std::complex<double>> v_total;
   Matrix<std::complex<double>> s_full, x_full;
 };
