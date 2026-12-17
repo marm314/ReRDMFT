@@ -94,7 +94,9 @@ RiMoEri buildRiMoEri(const RiDirectEriSource& eri, const Matrix<C>& c_ukb) {
     std::copy(b_full.data(), b_full.data() + n_aux * n_total * n_total, b_all.data());
     const C im(0.0, 1.0);
     for (std::size_t i = 0; i < w.rows() * n_total * n_total; ++i) b_all.data()[n_aux * n_total * n_total + i] = im * w.data()[i];
-    return RiMoEri(n_total, std::move(b_all));
+    RiMoEri out(n_total, std::move(b_all));
+    out.setGauntRows(w.rows());
+    return out;
   }
   return RiMoEri(n_total, std::move(b_full));
 }
@@ -120,7 +122,9 @@ RiMoEri RiMoEri::rotated(const Matrix<C>& u) const {
                 static_cast<int>(n_total_), &alpha, t_p.data(), static_cast<int>(n_total_), u.data(),
                 static_cast<int>(n_total_), &beta, b_new.data() + p * n_total_ * n_total_, static_cast<int>(n_total_));
   }
-  return RiMoEri(n_total_, std::move(b_new));
+  RiMoEri out(n_total_, std::move(b_new));
+  out.n_gaunt_rows_ = n_gaunt_rows_;
+  return out;
 }
 
 RiMoEri RiMoEri::positiveBlock(std::size_t off) const {
@@ -130,7 +134,19 @@ RiMoEri RiMoEri::positiveBlock(std::size_t off) const {
   for (std::size_t p = 0; p < n_aux; ++p)
     for (std::size_t a = 0; a < m; ++a)
       for (std::size_t c = 0; c < m; ++c) b_new(p, a * m + c) = b_(p, (a + off) * n_total_ + (c + off));
-  return RiMoEri(m, std::move(b_new));
+  RiMoEri out(m, std::move(b_new));
+  out.n_gaunt_rows_ = n_gaunt_rows_;
+  return out;
 }
 
+}  // namespace rerdmft
+
+namespace rerdmft {
+RiMoEri RiMoEri::coulombPart() const {
+  if (n_gaunt_rows_ == 0) return *this;
+  const std::size_t rows = b_.rows() - n_gaunt_rows_;
+  Matrix<C> b_c(rows, n_total_ * n_total_, C{});
+  std::copy(b_.data(), b_.data() + rows * n_total_ * n_total_, b_c.data());
+  return RiMoEri(n_total_, std::move(b_c));
+}
 }  // namespace rerdmft

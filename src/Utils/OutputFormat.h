@@ -2,7 +2,9 @@
 #define RERDMFT_UTILS_OUTPUTFORMAT_H
 
 #include <cstddef>
+#include <cmath>
 #include <iomanip>
+#include <limits>
 #include <ostream>
 #include <streambuf>
 #include <string>
@@ -44,10 +46,16 @@ inline void printScientificLine(std::ostream& out, std::size_t indent, const std
   out.precision(precision);
 }
 
-// h-onebody / Vee / N-N, the breakdown printed after every final energy.
-inline void printEnergyComponents(std::ostream& out, std::size_t indent, double h_onebody, double vee, double nuclear_repulsion) {
+// h-onebody / Vee / N-N, the breakdown printed after every final energy. With GAUNT TRUE the caller passes the Gaunt part of Vee
+// (vee_gaunt, a number; NaN = no Gaunt) and Vee is followed by its two additive pieces, Vee (Coulomb) + Vee (Gaunt) = Vee.
+inline void printEnergyComponents(std::ostream& out, std::size_t indent, double h_onebody, double vee, double nuclear_repulsion,
+                                  double vee_gaunt = std::numeric_limits<double>::quiet_NaN()) {
   printEnergyLine(out, indent, "h-onebody", h_onebody);
   printEnergyLine(out, indent, "Vee", vee);
+  if (!std::isnan(vee_gaunt)) {
+    printEnergyLine(out, indent + 2, "Vee (Coulomb)", vee - vee_gaunt);
+    printEnergyLine(out, indent + 2, "Vee (Gaunt)", vee_gaunt);
+  }
   printEnergyLine(out, indent, "N-N", nuclear_repulsion);
 }
 

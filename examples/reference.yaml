@@ -758,6 +758,73 @@ lih_c4_gnof_neo_full_optimization_dissociated:
     occupations#4/sum: 2.0
   slow: false
   tolerance: 1.0e-06
+lih_gaunt_casscf:
+  energies:
+    Final total energy#1: -7.9963727719
+    Total DHF (4C) energy#1: -7.9798047181
+    Vee (Coulomb)#1: 3.4666266024
+    Vee (Coulomb)#2: 3.4244855923
+    Vee (Gaunt)#1: 0.0002714487
+    Vee (Gaunt)#2: 0.0002691425
+    Vee#1: 3.4668980512
+    Vee#2: 3.4247547348
+    h-onebody#1: -12.4420828132
+    h-onebody#2: -12.4165075506
+  occupations: {}
+  slow: false
+  tolerance: 1.0e-06
+lih_gaunt_dhf:
+  energies:
+    Total DHF (4C) energy#1: -7.9798047181
+    Vee (Coulomb)#1: 3.4666266024
+    Vee (Gaunt)#1: 0.0002714487
+    Vee#1: 3.4668980512
+    h-onebody#1: -12.4420828132
+  occupations: {}
+  slow: false
+  tolerance: 1.0e-06
+lih_gaunt_gnof:
+  energies:
+    Final total energy#1: -7.9981503717
+    Optimized total energy#1: -7.9801737978
+    Total DHF (4C) energy#1: -7.9798047181
+    Vee (Coulomb)#1: 3.4666266024
+    Vee (Coulomb)#2: 3.4655808679
+    Vee (Coulomb)#3: 3.4246003186
+    Vee (Gaunt)#1: 0.0002714487
+    Vee (Gaunt)#2: 0.0002712856
+    Vee (Gaunt)#3: 0.0002681008
+    Vee#1: 3.4668980512
+    Vee#2: 3.4658521535
+    Vee#3: 3.4248684194
+    h-onebody#1: -12.4420828132
+    h-onebody#2: -12.4414059952
+    h-onebody#3: -12.418398835
+  occupations:
+    occupations#1/count: 4.0
+    occupations#1/max: 1.0
+    occupations#1/min: 0.0
+    occupations#1/sum: 2.0
+    occupations#2/count: 4.0
+    occupations#2/max: 0.99994
+    occupations#2/min: 6.0e-05
+    occupations#2/sum: 2.0
+  slow: false
+  tolerance: 1.0e-06
+lih_gaunt_uccsd:
+  energies:
+    Total DHF (4C) energy#1: -7.9798047181
+    UCCSD correlation energy#1: -0.0190000184
+    UCCSD total energy#1: -7.9988047366
+    UMP2 correlation energy#1: -0.0126046478
+    UMP2 total energy#1: -7.9924093659
+    Vee (Coulomb)#1: 3.4666266024
+    Vee (Gaunt)#1: 0.0002714487
+    Vee#1: 3.4668980512
+    h-onebody#1: -12.4420828132
+  occupations: {}
+  slow: false
+  tolerance: 1.0e-06
 lih_gnof_adam_neo_full_optimization:
   energies:
     Final total energy#1: -7.9976089471
@@ -1166,7 +1233,7 @@ lih_gnof_c4_neg_full_optimization:
   tolerance: 1.0e-06
 lih_gnof_c4_neo_full_optimization:
   energies:
-    Final total energy#1: -7.9973645391
+    Final total energy#1: -7.9976089471
     Final total energy#2: -7.9984220095
     Final total energy#3: -7.998418662
     Optimized total energy#1: -7.979636578
@@ -1177,7 +1244,7 @@ lih_gnof_c4_neo_full_optimization:
     Total nonrelativistic HF energy#1: -7.9792678287
     Vee#1: 3.4666281576
     Vee#2: 3.4655826932
-    Vee#3: 3.4247638691
+    Vee#3: 3.4246076422
     Vee#4: 3.4666355323
     Vee#5: 3.4655894854
     Vee#6: 3.4246066996
@@ -1186,7 +1253,7 @@ lih_gnof_c4_neo_full_optimization:
     Vee#9: 3.4246160147
     h-onebody#1: -12.4412760302
     h-onebody#2: -12.4405993151
-    h-onebody#3: -12.417508452
+    h-onebody#3: -12.4175966331
     h-onebody#4: -12.4420941837
     h-onebody#5: -12.4414170801
     h-onebody#6: -12.418408753
@@ -1199,8 +1266,8 @@ lih_gnof_c4_neo_full_optimization:
     occupations#1/min: 0.0
     occupations#1/sum: 2.0
     occupations#2/count: 4.0
-    occupations#2/max: 0.99997
-    occupations#2/min: 3.0e-05
+    occupations#2/max: 0.99994
+    occupations#2/min: 6.0e-05
     occupations#2/sum: 2.0
     occupations#3/count: 4.0
     occupations#3/max: 1.0
@@ -1461,7 +1528,7 @@ lih_gnof_full_optimization_use_ri_nonrel_x2c:
   tolerance: 1.0e-06
 lih_gnof_neo_full_optimization:
   energies:
-    Final total energy#1: -7.9973645391
+    Final total energy#1: -7.9976089471
     Final total energy#2: -7.9984220095
     Optimized total energy#1: -7.979636578
     Optimized total energy#2: -7.9804475508
@@ -1469,13 +1536,13 @@ lih_gnof_neo_full_optimization:
     Total nonrelativistic HF energy#1: -7.9792678287
     Vee#1: 3.4666281576
     Vee#2: 3.4655826932
-    Vee#3: 3.4247638691
+    Vee#3: 3.4246076422
     Vee#4: 3.4666355323
     Vee#5: 3.4655894854
     Vee#6: 3.4246066996
     h-onebody#1: -12.4412760302
     h-onebody#2: -12.4405993151
-    h-onebody#3: -12.417508452
+    h-onebody#3: -12.4175966331
     h-onebody#4: -12.4420941837
     h-onebody#5: -12.4414170801
     h-onebody#6: -12.418408753
@@ -1485,8 +1552,8 @@ lih_gnof_neo_full_optimization:
     occupations#1/min: 0.0
     occupations#1/sum: 2.0
     occupations#2/count: 4.0
-    occupations#2/max: 0.99997
-    occupations#2/min: 3.0e-05
+    occupations#2/max: 0.99994
+    occupations#2/min: 6.0e-05
     occupations#2/sum: 2.0
     occupations#3/count: 4.0
     occupations#3/max: 1.0
@@ -1646,20 +1713,115 @@ lih_gnof_unit_length_bohr:
     occupations#4/sum: 2.0
   slow: false
   tolerance: 1.0e-06
+lih_gnofm_c4_full_optimization:
+  energies:
+    Final total energy#1: -7.9976299671
+    Final total energy#2: -7.9984430141
+    Final total energy#3: -7.9984396682
+    Optimized total energy#1: -7.9796373225
+    Optimized total energy#2: -7.9804482964
+    Optimized total energy#3: -7.9804459015
+    Total DHF (4C) energy#1: -7.980076239
+    Total approximate X2C-HF energy#1: -7.9800786075
+    Total nonrelativistic HF energy#1: -7.9792678287
+    Vee#1: 3.4666281576
+    Vee#2: 3.4655795126
+    Vee#3: 3.4245219709
+    Vee#4: 3.4666355323
+    Vee#5: 3.4655862984
+    Vee#6: 3.4245209724
+    Vee#7: 3.466642629
+    Vee#8: 3.4655934876
+    Vee#9: 3.4245327499
+    h-onebody#1: -12.4412760302
+    h-onebody#2: -12.4405968791
+    h-onebody#3: -12.4175319819
+    h-onebody#4: -12.4420941837
+    h-onebody#5: -12.4414146387
+    h-onebody#6: -12.4183440304
+    h-onebody#7: -12.4420989119
+    h-onebody#8: -12.4414194329
+    h-onebody#9: -12.4183524619
+  occupations:
+    occupations#1/count: 4.0
+    occupations#1/max: 1.0
+    occupations#1/min: 0.0
+    occupations#1/sum: 2.0
+    occupations#2/count: 4.0
+    occupations#2/max: 0.99994
+    occupations#2/min: 6.0e-05
+    occupations#2/sum: 2.0
+    occupations#3/count: 4.0
+    occupations#3/max: 1.0
+    occupations#3/min: 0.0
+    occupations#3/sum: 2.0
+    occupations#4/count: 4.0
+    occupations#4/max: 0.99994
+    occupations#4/min: 6.0e-05
+    occupations#4/sum: 2.0
+    occupations#5/count: 4.0
+    occupations#5/max: 1.0
+    occupations#5/min: 0.0
+    occupations#5/sum: 2.0
+    occupations#6/count: 4.0
+    occupations#6/max: 0.99994
+    occupations#6/min: 6.0e-05
+    occupations#6/sum: 2.0
+  slow: false
+  tolerance: 1.0e-06
+lih_gnofm_full_optimization:
+  energies:
+    Final total energy#1: -7.9976299671
+    Final total energy#2: -7.9984430141
+    Optimized total energy#1: -7.9796373225
+    Optimized total energy#2: -7.9804482964
+    Total approximate X2C-HF energy#1: -7.9800786075
+    Total nonrelativistic HF energy#1: -7.9792678287
+    Vee#1: 3.4666281576
+    Vee#2: 3.4655795126
+    Vee#3: 3.4245219709
+    Vee#4: 3.4666355323
+    Vee#5: 3.4655862984
+    Vee#6: 3.4245209724
+    h-onebody#1: -12.4412760302
+    h-onebody#2: -12.4405968791
+    h-onebody#3: -12.4175319819
+    h-onebody#4: -12.4420941837
+    h-onebody#5: -12.4414146387
+    h-onebody#6: -12.4183440304
+  occupations:
+    occupations#1/count: 4.0
+    occupations#1/max: 1.0
+    occupations#1/min: 0.0
+    occupations#1/sum: 2.0
+    occupations#2/count: 4.0
+    occupations#2/max: 0.99994
+    occupations#2/min: 6.0e-05
+    occupations#2/sum: 2.0
+    occupations#3/count: 4.0
+    occupations#3/max: 1.0
+    occupations#3/min: 0.0
+    occupations#3/sum: 2.0
+    occupations#4/count: 4.0
+    occupations#4/max: 0.99994
+    occupations#4/min: 6.0e-05
+    occupations#4/sum: 2.0
+  slow: false
+  tolerance: 1.0e-06
 lih_muller_c4_neg_full_optimization_cholesky:
   energies:
-    Final total energy#1: -8.0327795288
-    Final total energy#2: -8.032779534
+    Final total energy#1: -8.032779526
+    Final total energy#2: -8.0327795321
     Optimized total energy#1: -8.0126255324
     Total DHF (4C) energy#1: -7.980076239
     Vee#1: 3.4666426292
     Vee#2: 3.282387475
-    Vee#3: 3.2804298385
-    Vee#4: 3.2804261298
+    Vee#3: 3.2804427298
+    Vee#4: 3.2804323302
     h-onebody#1: -12.4420989122
     h-onebody#2: -12.2903930513
-    h-onebody#3: -12.3085894112
-    h-onebody#4: -12.3085857077
+    h-onebody#3: -12.3086022997
+    h-onebody#4: -12.3085919062
   occupations: {}
   slow: false
   tolerance: 1.0e-06
@@ -1704,7 +1866,7 @@ lih_pnof5_full_optimization:
   tolerance: 1.0e-06
 lih_pnof5_neo_saddle_escape:
   energies:
-    Final total energy#1: -7.9958612671
+    Final total energy#1: -7.9958854626
     Final total energy#2: -7.9966992779
     Optimized total energy#1: -7.9794034405
     Optimized total energy#2: -7.9802144642
@@ -1712,13 +1874,13 @@ lih_pnof5_neo_saddle_escape:
     Total nonrelativistic HF energy#1: -7.9792678287
     Vee#1: 3.4666281576
     Vee#2: 3.4662351106
-    Vee#3: 3.4244315923
+    Vee#3: 3.4243482364
     Vee#4: 3.4666355323
     Vee#5: 3.4662417824
     Vee#6: 3.4243617066
     h-onebody#1: -12.4412760302
     h-onebody#2: -12.441018595
-    h-onebody#3: -12.4156729033
+    h-onebody#3: -12.4156137429
     h-onebody#4: -12.4420941837
     h-onebody#5: -12.4418362905
     h-onebody#6: -12.4164410284
@@ -2454,6 +2616,20 @@ water_uccsd_frozen_core:
       source: PySCF 2.14 CCSD frozen=1 (input comment)
       tolerance: 1.0e-08
       value: -0.2111965374
+  occupations: {}
+  slow: false
+  tolerance: 1.0e-06
+water_uccsd_relaxed_1rdm:
+  energies:
+    Total nonrelativistic HF energy#1: -76.0267936449
+    UCCSD correlation energy#1: -0.211196537
+    UCCSD total energy#1: -76.237990182
+    UMP2 correlation energy#1: -0.2016297937
+    UMP2 total energy#1: -76.2284234386
+    Vee#1: 37.928579431
+    Vee#2: 37.5048859758
+    h-onebody#1: -123.1492862322
+    h-onebody#2: -122.936789314
   occupations: {}
   slow: false
   tolerance: 1.0e-06

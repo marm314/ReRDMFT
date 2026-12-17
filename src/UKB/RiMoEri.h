@@ -73,9 +73,17 @@ class RiMoEri {
   // two MO legs are restricted, O(n_aux*(n_total-off)^2) copy, no AO-level data involved.
   RiMoEri positiveBlock(std::size_t off) const;
 
+  // Dirac-Coulomb-Gaunt: buildRiMoEri appends the Gaunt current channels as the LAST `n_gaunt` rows of b (see its comment). These
+  // rows are independent of the MO legs' unitary rotations, so they stay the trailing rows through rotated()/positiveBlock().
+  std::size_t nGauntRows() const { return n_gaunt_rows_; }
+  void setGauntRows(std::size_t n) { n_gaunt_rows_ = n; }
+  // The same tensor WITHOUT the Gaunt rows (the Dirac-Coulomb part); a copy.
+  RiMoEri coulombPart() const;
+
  private:
   std::size_t n_total_ = 0;
   Matrix<std::complex<double>> b_;
+  std::size_t n_gaunt_rows_ = 0;  // trailing rows of b_ that are Gaunt channels
 };
 
 // Builds the MO-RI tensor `b_` RiMoEri wraps, at the CURRENT orbital coefficients `c_ukb` (UKB AO

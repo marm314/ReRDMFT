@@ -1,0 +1,14 @@
+# Example ReRDMFT input file: UCCSD on a Dirac-Coulomb-Gaunt reference (GAUNT TRUE) for LiH, 6-31G, r_e = 1.5949 Angstrom.
+# The Gaunt term enters the DHF reference and the correlated MO integrals alike; compare the UCCSD total energy with the same
+# input without GAUNT. (Add CC_RDM TRUE / CC_RELAXED_1RDM TRUE for the Gaunt-consistent densities.)
+# Result: UCCSD total -7.9988047366 Eh vs -7.9990732404 Eh without GAUNT (shift 2.685038e-4 Eh, default RI; dense integrals: 2.685042e-4).
+NELEC 4
+BASIS lih-6-31g.gbs
+C4_SPINOR TRUE
+GAUNT TRUE
+UCCSD TRUE
+
+GEOMETRY
+Li  0.000000   0.000000   0.000000
+H   0.000000   0.000000   1.594900
+END

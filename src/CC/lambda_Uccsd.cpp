@@ -535,7 +535,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
       << result.trace_dm1 << "\n";
 
   // ---- 2-RDM blocks (only when the 2-RDM is written, or streamed for the generalized Fock of the Z-vector) ----
-  const bool need_2rdm = settings.write_2rdm || settings.relaxed_1rdm;
+  const bool need_2rdm = settings.write_2rdm || settings.relaxed_1rdm || settings.coulomb_ints != nullptr;
   std::map<std::string, Tensor> dblock;
   if (need_2rdm) {
   for (const EqDef& def : kGamma2A) env[def.name] = evalTerms(def.terms, env);
@@ -629,8 +629,11 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
   // ---- sizes for the integral-slab energy check ----
   Idx glob_list(glob.begin(), glob.end());
   if (need_2rdm) ints.prepareSlabs(glob_list);
+  const CcIntegrals* ints_c = settings.coulomb_ints;  // GAUNT: Dirac-Coulomb integrals alone (Vee (Coulomb))
+  if (need_2rdm && ints_c) ints_c->prepareSlabs(glob_list);
   std::vector<cplx> islab(need_2rdm ? n_out * n_out * n_out : 0);
-  cplx e2{};
+  std::vector<cplx> islab_c(need_2rdm && ints_c ? n_out * n_out * n_out : 0);
+  cplx e2{}, e2c{};
   cplx e2cat[3][3] = {};
   double tr2 = 0.0;
 
@@ -660,14 +663,15 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
   };
   for (std::size_t p = 0; need_2rdm && p < n_out; ++p) {
     ints.slab(glob[p], glob_list, islab.data());  // <p q | r s> over the output spinors
+    if (ints_c) ints_c->slab(glob[p], glob_list, islab_c.data());
     if (cls[p] == 0) buildDvvvvSlab(loc[p]);
     std::vector<Rec> recs;
-    cplx e2_local{};
+    cplx e2_local{}, e2c_local{};
     // Per-thread results with a STATIC schedule, merged in thread order after the region (an `omp critical` merge in arrival order would
     // change the record order of the density-matrix file and the last bits of the energy sums from run to run).
     struct Part {
       std::vector<Rec> mine;
-      cplx e2_mine{};
+      cplx e2_mine{}, e2c_mine{};
       cplx cat_mine[3][3] = {};
       double tr2_mine = 0.0;
       std::vector<cplx> gf_mine;
@@ -677,6 +681,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
     {
       std::vector<Rec>& mine = parts[static_cast<std::size_t>(omp_get_thread_num())].mine;
       cplx& e2_mine = parts[static_cast<std::size_t>(omp_get_thread_num())].e2_mine;
+      cplx& e2c_mine = parts[static_cast<std::size_t>(omp_get_thread_num())].e2c_mine;
       auto& cat_mine = parts[static_cast<std::size_t>(omp_get_thread_num())].cat_mine;
       double& tr2_mine = parts[static_cast<std::size_t>(omp_get_thread_num())].tr2_mine;
       std::vector<cplx>& gf_mine = parts[static_cast<std::size_t>(omp_get_thread_num())].gf_mine;
@@ -697,6 +702,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
                               val.real(), val.imag()});
             const cplx anti = islab[(q * n_out + r) * n_out + s] - islab[(q * n_out + s) * n_out + r];  // <pq||rs>
             e2_mine += anti * val;
+            if (ints_c) e2c_mine += (islab_c[(q * n_out + r) * n_out + s] - islab_c[(q * n_out + s) * n_out + r]) * val;
             cat_mine[(cls[p] != 0) + (cls[q] != 0)][(cls[r] != 0) + (cls[s] != 0)] += anti * val;
             if (gfock) gfock->add(gf_mine, p, q, r, s, val, islab.data());
           }
@@ -705,6 +711,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
     for (const Part& pt : parts) {
       recs.insert(recs.end(), pt.mine.begin(), pt.mine.end());
       e2_local += pt.e2_mine;
+      e2c_local += pt.e2c_mine;
       tr2 += pt.tr2_mine;
       if (gfock && !pt.gf_mine.empty()) gfock->merge(pt.gf_mine);
       for (int a = 0; a < 3; ++a)
@@ -713,6 +720,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
     for (const Rec& rc : recs) w2->put(rc.idx, 4, rc.re, rc.im);
     result.n_dm2 += recs.size();
     e2 += e2_local;
+    e2c += e2c_local;
   }
   if (w2) {
     const std::int32_t zero[4] = {0, 0, 0, 0};
@@ -721,6 +729,7 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
   }
   result.have_2rdm_energy = need_2rdm;
   result.e_elec_rdm = (e1 + e2).real();
+  if (ints_c) result.vee_coulomb = e2c.real();
   result.trace_dm2 = tr2;
   if (debug_rdm) {
     log << "  [debug] E2 by pair character (rows: (pq) = vv, ov, oo; columns: (rs)):\n";

@@ -180,6 +180,30 @@ SymmetricEri<T> rotateEri(const SymmetricEri<T>& eri, const Matrix<T>& u) {
 inline RiMoEri rotateEri(const RiMoEri& eri, const Matrix<std::complex<double>>& u) { return eri.rotated(u); }
 inline RiNonRelSpinMoEri rotateEri(const RiNonRelSpinMoEri& eri, const Matrix<double>& u) { return eri.rotated(u); }
 
+// GAUNT TRUE: the Dirac-Coulomb part of the CURRENT integrals `eri` (same basis), or nullopt when there is none to split off (no Gaunt,
+// NON_REL/X2C, a saddle run whose integrals were pre-rotated by the start rotation). Dense: FullOptSettings::coulomb_eri rotated by
+// `total_rotation`; Cholesky / RI: the container's own trailing Gaunt vectors/rows dropped (a unitary rotation acts per vector/row).
+template <typename E, typename R>
+std::optional<E> coulombOnlyEri(const E&, const FullOptSettings&, const Matrix<R>&) { return std::nullopt; }
+template <typename T, typename R>
+std::optional<CholeskyEri<T>> coulombOnlyEri(const CholeskyEri<T>& eri, const FullOptSettings&, const Matrix<R>&) {
+  if (eri.nNegative() == 0) return std::nullopt;
+  return eri.coulombPart();
+}
+template <typename R>
+std::optional<RiMoEri> coulombOnlyEri(const RiMoEri& eri, const FullOptSettings&, const Matrix<R>&) {
+  if (eri.nGauntRows() == 0) return std::nullopt;
+  return eri.coulombPart();
+}
+template <typename T, typename R>
+std::optional<SymmetricEri<T>> coulombOnlyEri(const SymmetricEri<T>&, const FullOptSettings& s, const Matrix<R>& u) {
+  if constexpr (std::is_same_v<T, std::complex<double>> && std::is_same_v<R, T>) {
+    using Ptr = std::shared_ptr<const SymmetricEri<std::complex<double>>>;
+    if (const Ptr* p = std::any_cast<Ptr>(&s.coulomb_eri); p && *p) return rotateEri(**p, u);
+  }
+  return std::nullopt;
+}
+
 // denseOf(RiMoEri)/denseOf(RiNonRelSpinMoEri): see RiMoEri.h/NonRelSpinRiMoEri.h's own definition
 // (needed in both this file and main.cpp, hence living in the header, not here).
 
@@ -1876,6 +1900,9 @@ Matrix<T> generatorMatrix(std::size_t n, std::size_t p, std::size_t q, double t,
   return k;
 }
 
+template <typename T>
+constexpr std::size_t g0_size_for_check(std::size_t n_pairs) { return std::is_same_v<T, double> ? n_pairs : 2 * n_pairs; }
+
 // Part (a): validation of the pieces the macro loop relies on.
 template <typename T, typename Eri>
 bool runChecks(const Matrix<T>& h, const Eri& eri, const std::vector<double>& occ,
@@ -2057,6 +2084,76 @@ bool runChecks(const Matrix<T>& h, const Eri& eri, const std::vector<double>& oc
     log << " (largest |diag| tested " << scale << ")\n";
     verdict(worst_hv < 1e-8 * std::max(1.0, scale) && worst_fd < 1e-5 * std::max(1.0, scale),
             "Hessian diagonal matches the Hessian-vector product and the gradient finite difference");
+  }
+
+  // (2a') The WHOLE Hessian (every term of it, not one element or the diagonal) in the quadratic form v^T H v along random directions v over
+  // all rotation pairs: with phi(s) = g(e^{sK}) . v (K the antihermitian generator of v, g the joint gradient at the rotated integrals),
+  // phi(s) = dE/ds along e^{sK} exactly (e^{sK} e^{tK} = e^{(s+t)K}), so phi'(0) = v^T H v with no gauge/commutator ambiguity. A random v
+  // excites every block of H (Hartree, exchange, pair terms, and with GAUNT the Gaunt integrals' own terms).
+  // Two routes to H v: DEBUG (dense tensor, `hessian_vector_dense`), or -- for the matrix-free RI engine, which DEBUG rejects because it needs a
+  // dense tensor -- the model's own `hessian_vector` on the native integrals, enabled by the environment variable RERDMFT_HV_CHECK.
+  const bool hv_native_check = !kIsCholesky<Eri> && model.hessian_vector && std::getenv("RERDMFT_HV_CHECK") != nullptr;
+  if (check_hessian_diagonal && ((debug && model.hessian_vector_dense) || hv_native_check)) {
+    constexpr double kStepQ = 1e-4;
+    const std::size_t n_par = g0_size_for_check<T>(pairs.size());
+    double worst_rel = 0.0, worst_abs = 0.0, scale_q = 0.0, worst_matrix = 0.0;
+    std::uint64_t rng = 0x9E3779B97F4A7C15ull;
+    auto next_unit = [&rng]() {  // xorshift64*: reproducible directions, uniform in [-1, 1)
+      rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27;
+      return 2.0 * static_cast<double>((rng * 0x2545F4914F6CDD1Dull) >> 11) / 9007199254740992.0 - 1.0;
+    };
+    constexpr int kDirections = 4;
+    for (int dir = 0; dir < kDirections; ++dir) {
+      std::vector<double> v(n_par);
+      double nrm = 0.0;
+      for (double& x : v) { x = next_unit(); nrm += x * x; }
+      nrm = std::sqrt(nrm);
+      for (double& x : v) x /= nrm;
+      Matrix<T> kgen(n, n, T{});
+      for (std::size_t k = 0; k < pairs.size(); ++k) {
+        const auto [p, q] = pairs[k];
+        kgen(p, q) += T(v[k]);
+        kgen(q, p) -= T(v[k]);
+        if constexpr (!std::is_same_v<T, double>) {
+          kgen(p, q) += std::complex<double>(0.0, v[pairs.size() + k]);
+          kgen(q, p) += std::complex<double>(0.0, v[pairs.size() + k]);
+        }
+      }
+      auto phi = [&](double s) {
+        Matrix<T> sk(n, n, T{});
+        for (std::size_t a = 0; a < n; ++a) for (std::size_t b = 0; b < n; ++b) sk(a, b) = kgen(a, b) * s;
+        const Matrix<T> u = spinorRotationMatrix(sk);
+        const auto g = jointOrbitalGradient(model.gradient(oneElectronRotated(h, u), rotateEri(eri, u), occ), pairs);
+        double dot = 0.0;
+        for (std::size_t k = 0; k < n_par; ++k) dot += g[k] * v[k];
+        return dot;
+      };
+      const double fd = (phi(kStepQ) - phi(-kStepQ)) / (2.0 * kStepQ);
+      const auto hv = hv_native_check ? model.hessian_vector(h, eri, occ, v) : model.hessian_vector_dense(h, denseOf(eri), occ, v);
+      double an = 0.0;
+      for (std::size_t k = 0; k < n_par; ++k) an += v[k] * hv[k];
+      if (model.hessian_matrix && debug) {  // the dense Hessian MATRIX (used by the DEBUG eigenvalue count) must apply the same operator
+        static thread_local Matrix<double> hmat;
+        if (dir == 0) hmat = model.hessian_matrix(h, denseOf(eri), occ);
+        double dm = 0.0;
+        for (std::size_t i = 0; i < n_par; ++i) {
+          double s = 0.0;
+          for (std::size_t j = 0; j < n_par; ++j) s += hmat(i, j) * v[j];
+          dm = std::max(dm, std::abs(s - hv[i]));
+        }
+        worst_matrix = std::max(worst_matrix, dm);
+      }
+      worst_abs = std::max(worst_abs, std::abs(an - fd));
+      scale_q = std::max(scale_q, std::abs(an));
+      worst_rel = std::max(worst_rel, std::abs(an - fd) / std::max(std::abs(an), 1e-3));
+    }
+    log << "    Hessian quadratic form v^T H v (" << (hv_native_check ? "matrix-free Hessian-vector product" : "dense tensor") << ") along " << kDirections << " random directions over all " << pairs.size()
+        << " rotation pairs: max |analytic - finite difference| = " << std::scientific << std::setprecision(3) << worst_abs
+        << ", relative " << worst_rel << " (largest |v^T H v| " << scale_q << ")" << std::defaultfloat << std::setprecision(6) << "\n";
+    if (debug && model.hessian_matrix) log << "    Dense Hessian matrix x v vs the Hessian-vector product (full unrestricted space): max |diff| = " << std::scientific
+                                          << std::setprecision(3) << worst_matrix << std::defaultfloat << std::setprecision(6) << "\n";
+    verdict(worst_abs < 1e-6 * std::max(1.0, scale_q) && worst_matrix < 1e-8 * std::max(1.0, scale_q),
+            "full Hessian matches the finite difference of the gradient (random directions)");
   }
 
   // (2b) PNOF only: the orbital gradient against a finite difference of the INDEPENDENT
@@ -2987,6 +3084,10 @@ FullOptResult runFullOptimization(const Matrix<T>& h_in, const Eri& eri_in,
     progress("FULL_OPTIMIZATION (NEO): post-loop Hessian check (minimum vs saddle)");
     neo_problem->setOccupations(occ);
     NeoEigenOptions eig_options;
+    // The negative-curvature criterion is -1e-6, and the curvatures that matter here can be a few 1e-5 among ~100 (near-)zero modes: a
+    // residual tolerance as large as the default 1e-6 declares a Ritz vector converged while it still hides such a mode (weight w gives
+    // residual ~ sqrt(w) * 2e-5), so the check would report a saddle as a genuine minimum.
+    eig_options.residual_tolerance = 1e-9;
     constexpr std::size_t kRoots = 3;
     withReduced([&](NeoProblem<double>& reduced) {
       const std::size_t n_roots = std::min<std::size_t>(kRoots, reduced.dimension());
@@ -3041,6 +3142,7 @@ FullOptResult runFullOptimization(const Matrix<T>& h_in, const Eri& eri_in,
       } else {
         const auto& eri_dense = denseOf(problem.eri());
         Matrix<double> hessian = model.hessian_matrix(problem.h(), eri_dense, occ);
+        const Matrix<double> hessian_full = hessian;  // before the restriction (the negative-mode diagnostic below works in the full space)
         const char* space = "unrestricted";
         if (kr) {
           hessian = kr->contractMatrix(hessian);
@@ -3060,6 +3162,48 @@ FullOptResult runFullOptimization(const Matrix<T>& h_in, const Eri& eri_in,
             << std::setprecision(3) << w.front() << ", highest negative " << (n_neg > 0 ? w[n_neg - 1] : 0.0)
             << ", lowest non-negative " << (n_neg < w.size() ? w[n_neg] : 0.0) << std::defaultfloat << std::setprecision(6)
             << "\n";
+        // Negative-mode diagnostic: is the lowest eigenvector's curvature real? Compare, along that direction (rotation exp(s K(v)) of the
+        // current orbitals), v^T H v from the dense Hessian MATRIX, from the Hessian-VECTOR product, and from the second difference of
+        // the ENERGY, (E(s) + E(-s) - 2 E(0)) / s^2 (the gradient term cancels in the symmetric difference).
+        if (n_neg > 0 && !saddle && (kr || spin_orbits.empty())) {
+          std::vector<double> col(hessian.rows());
+          for (std::size_t i = 0; i < col.size(); ++i) col[i] = dense_eig.eigenvectors(i, 0);
+          std::vector<double> v = kr ? kr->expand(col) : col;
+          const std::size_t n = problem.h().rows();
+          double nrm = 0.0;
+          for (double x : v) nrm += x * x;
+          nrm = std::sqrt(nrm);
+          for (double& x : v) x /= nrm;
+          double q_mat = 0.0;
+          for (std::size_t i = 0; i < v.size(); ++i)
+            for (std::size_t j = 0; j < v.size(); ++j) q_mat += v[i] * hessian_full(i, j) * v[j];
+          const auto hv = model.hessian_vector_dense(problem.h(), eri_dense, occ, v);
+          double q_hv = 0.0;
+          for (std::size_t i = 0; i < v.size(); ++i) q_hv += v[i] * hv[i];
+          const auto& prs = problem.pairs();
+          Matrix<T> kgen(n, n, T{});
+          for (std::size_t k = 0; k < prs.size(); ++k) {
+            const auto [pp, qq] = prs[k];
+            kgen(pp, qq) += T(v[k]);
+            kgen(qq, pp) -= T(v[k]);
+            if constexpr (!std::is_same_v<T, double>) {
+              kgen(pp, qq) += std::complex<double>(0.0, v[prs.size() + k]);
+              kgen(qq, pp) += std::complex<double>(0.0, v[prs.size() + k]);
+            }
+          }
+          const double e_ref = model.energy(problem.h(), problem.eri(), occ);
+          log << std::scientific << std::setprecision(3) << "    Lowest mode (eigenvalue " << w.front() << "): v^T H v from the Hessian matrix = " << q_mat
+              << ", from the Hessian-vector product = " << q_hv << "; energy second difference:";
+          for (double s : {0.02, 0.05, 0.1}) {
+            Matrix<T> sk(n, n, T{}), mk(n, n, T{});
+            for (std::size_t a = 0; a < n; ++a) for (std::size_t b = 0; b < n; ++b) { sk(a, b) = kgen(a, b) * s; mk(a, b) = kgen(a, b) * (-s); }
+            const Matrix<T> up = spinorRotationMatrix(sk), um = spinorRotationMatrix(mk);
+            const double ep = model.energy(oneElectronRotated(problem.h(), up), rotateEri(problem.eri(), up), occ);
+            const double em = model.energy(oneElectronRotated(problem.h(), um), rotateEri(problem.eri(), um), occ);
+            log << "  s=" << s << ": " << (ep + em - 2.0 * e_ref) / (s * s);
+          }
+          log << std::defaultfloat << std::setprecision(6) << "\n";
+        }
         if (saddle) {
           log << "    [" << (n_neg >= saddle_order && n_neg <= saddle_order_max ? "PASS" : "FAIL") << "] the point is a saddle of order "
               << saddle_order << (saddle_order_max > saddle_order ? "-" + std::to_string(saddle_order_max) : std::string())
@@ -3095,7 +3239,23 @@ FullOptResult runFullOptimization(const Matrix<T>& h_in, const Eri& eri_in,
       h_onebody = 0.0;
       for (std::size_t p = 0; p < occ.size() && p < problem.h().rows(); ++p) h_onebody += occ[p] * std::real(std::complex<double>(problem.h()(p, p)));
     }
-    printEnergyComponents(log, 4, h_onebody, e_elec - h_onebody, nuclear_repulsion_energy);
+    // GAUNT TRUE: Vee (Coulomb) = the same energy at the same orbitals/occupations/amplitudes with the Dirac-Coulomb integrals alone;
+    // Vee (Gaunt) = Vee - Vee (Coulomb).
+    double vee_gaunt = std::numeric_limits<double>::quiet_NaN();
+    {
+      // The dense companion lives in the basis of the integrals handed to the run: in the min-max stage those were pre-rotated by the
+      // start rotation, so the companion needs start_rotation * (rotation found here). Cholesky/RI drop their own Gaunt tail instead.
+      Matrix<T> u_companion = problem.totalRotation();
+      if constexpr (!std::is_same_v<T, double>) {
+        if (saddle) u_companion = settings.saddle.start_rotation * u_companion;
+      }
+      if (const auto eri_coulomb = coulombOnlyEri(problem.eri(), settings, u_companion)) {
+        const std::size_t n_h = problem.h().rows();
+        const double vee_coulomb = model.energy(Matrix<T>(n_h, n_h, T{}), *eri_coulomb, occ);
+        vee_gaunt = (e_elec - h_onebody) - vee_coulomb;
+      }
+    }
+    printEnergyComponents(log, 4, h_onebody, e_elec - h_onebody, nuclear_repulsion_energy, vee_gaunt);
     if (settings.print_two_rdm_trace) settings.print_two_rdm_trace(occ, occ_state, log);
   }
   log << "    Final max |orbital gradient entry|: " << std::scientific << std::setprecision(3) << g_max
@@ -3365,7 +3525,16 @@ namespace {
 FullOptResult embedTrimmedResult(FullOptResult r, std::size_t off, std::size_t n_full);
 
 template <typename T>
+SymmetricEri<T> positiveBlock(const SymmetricEri<T>& e, std::size_t off);
+
+template <typename T>
 FullOptSettings withRoundoffScale(FullOptSettings s, const Matrix<T>& h, std::size_t n_negative) {
+  if constexpr (std::is_same_v<T, std::complex<double>>) {
+    // The dense Dirac-Coulomb companion (GAUNT) is trimmed to the positive-energy block like the integrals themselves.
+    using Ptr = std::shared_ptr<const SymmetricEri<std::complex<double>>>;
+    if (const Ptr* p = std::any_cast<Ptr>(&s.coulomb_eri); p && *p && n_negative > 0)
+      s.coulomb_eri = Ptr(std::make_shared<const SymmetricEri<std::complex<double>>>(positiveBlock(**p, n_negative)));
+  }
   // The trimmed loop's periodic checkpoint result is in the positive-energy block: embed it back before handing it on.
   if (s.checkpoint) {
     s.checkpoint = [inner = s.checkpoint, n_negative, n_full = h.rows()](const FullOptResult& r) {
@@ -4058,7 +4227,12 @@ FullOptResult runFullOptimizationCas(const Matrix<T>& h, const Eri& eri, const s
     }
     double h_onebody = 0.0;
     if (model.one_body_energy && model.one_body_energy(h_onebody)) {
-      printEnergyComponents(log, 4, h_onebody, r.electronic_energy - h_onebody, nuclear_repulsion_energy);
+      // GAUNT TRUE: Vee (Coulomb) at the same CI state (the model's cached RDMs) with the Dirac-Coulomb integrals alone.
+      double vee_gaunt = std::numeric_limits<double>::quiet_NaN();
+      if (const auto eri_coulomb = coulombPartOf(eri, settings)) {
+        vee_gaunt = (r.electronic_energy - h_onebody) - model.energy(Matrix<T>(h.rows(), h.cols(), T{}), *eri_coulomb, warm_up.occupations);
+      }
+      printEnergyComponents(log, 4, h_onebody, r.electronic_energy - h_onebody, nuclear_repulsion_energy, vee_gaunt);
     }
     log << "  Active-space natural occupation numbers:\n";
     model.print_occupations(r.occupations, log);
@@ -4083,5 +4257,23 @@ RERDMFT_INSTANTIATE_CAS(std::complex<double>, CholeskyEri<std::complex<double>>)
 RERDMFT_INSTANTIATE_CAS(std::complex<double>, SymmetricEri<std::complex<double>>)
 RERDMFT_INSTANTIATE_CAS(std::complex<double>, RiMoEri)
 #undef RERDMFT_INSTANTIATE_CAS
+
+}  // namespace rerdmft
+
+namespace rerdmft {
+
+std::shared_ptr<const SymmetricEri<std::complex<double>>> coulombPartOf(const SymmetricEri<std::complex<double>>&, const FullOptSettings& s) {
+  using Ptr = std::shared_ptr<const SymmetricEri<std::complex<double>>>;
+  if (const Ptr* p = std::any_cast<Ptr>(&s.coulomb_eri); p && *p) return *p;
+  return nullptr;
+}
+std::shared_ptr<const CholeskyEri<std::complex<double>>> coulombPartOf(const CholeskyEri<std::complex<double>>& eri, const FullOptSettings&) {
+  if (eri.nNegative() == 0) return nullptr;
+  return std::make_shared<const CholeskyEri<std::complex<double>>>(eri.coulombPart());
+}
+std::shared_ptr<const RiMoEri> coulombPartOf(const RiMoEri& eri, const FullOptSettings&) {
+  if (eri.nGauntRows() == 0) return nullptr;
+  return std::make_shared<const RiMoEri>(eri.coulombPart());
+}
 
 }  // namespace rerdmft

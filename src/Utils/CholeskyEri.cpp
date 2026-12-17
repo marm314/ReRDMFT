@@ -67,6 +67,18 @@ CholeskyEri<T> CholeskyEri<T>::withNegative(const std::vector<Matrix<T>>& negati
 }
 
 template <typename T>
+CholeskyEri<T> CholeskyEri<T>::coulombPart() const {
+  if (nneg_ == 0) return *this;
+  CholeskyEri out;
+  out.n_ = n_;
+  out.nchol_ = nchol_ - nneg_;
+  out.nneg_ = 0;
+  out.w_.assign(n_ * n_ * out.nchol_, T{});
+  for (std::size_t xy = 0; xy < n_ * n_; ++xy) std::copy(&w_[xy * nchol_], &w_[xy * nchol_] + out.nchol_, &out.w_[xy * out.nchol_]);
+  return out;
+}
+
+template <typename T>
 CholeskyEri<T> CholeskyEri<T>::restricted(std::size_t offset) const {
   if (offset > n_) throw std::runtime_error("CholeskyEri::restricted: offset exceeds the dimension");
   CholeskyEri out;

@@ -1,6 +1,8 @@
 #include "IntegralRotation.h"
 
+#include <algorithm>
 #include <complex>
+#include <vector>
 #include <stdexcept>
 
 #include "Cholesky_Decomposition.h"
@@ -45,7 +47,32 @@ RotatedIntegrals<T> rotateIntegrals(const Matrix<T>& h, const Tensor4<T>& eri,
     }
   }
 
-  result.eri = choleskyTransformEri(eri, u);
+  // Direct four-leg transform (physics notation <ab|cd>: legs d, c carry U, legs b, a carry conj(U) -- the same convention the Cholesky
+  // route used, V' = U^dagger V conj(U) per vector). Exact for ANY Hermitian tensor: with GAUNT the MO integrals are not positive
+  // semi-definite, so a Cholesky decomposition (which this used before) cannot represent them.
+  Matrix<T> uc(n, n, T{});
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = 0; j < n; ++j) uc(i, j) = conjugate(u(i, j));
+  const std::size_t n3 = n * n * n;
+  std::vector<T> cur(eri.data(), eri.data() + n3 * n), tmp(n3 * n);
+  const Matrix<T>* legs[4] = {&u, &u, &uc, &uc};
+  for (int leg = 0; leg < 4; ++leg) {
+    const Matrix<T>& w = *legs[leg];
+#pragma omp parallel for
+    for (std::size_t x = 0; x < n3; ++x) {
+      T* row = &tmp[x * n];
+      for (std::size_t s = 0; s < n; ++s) row[s] = T{};
+      for (std::size_t d = 0; d < n; ++d) {
+        const T cv = cur[x * n + d];
+        for (std::size_t s = 0; s < n; ++s) row[s] += cv * w(d, s);
+      }
+    }
+#pragma omp parallel for
+    for (std::size_t s = 0; s < n; ++s)
+      for (std::size_t x = 0; x < n3; ++x) cur[s * n3 + x] = tmp[x * n + s];
+  }
+  result.eri = Tensor4<T>(n, n, n, n);
+  std::copy(cur.begin(), cur.end(), result.eri.data());
   return result;
 }
 

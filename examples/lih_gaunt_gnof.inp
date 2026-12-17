@@ -1,0 +1,16 @@
+# Example ReRDMFT input file: GNOF RDMFT with FULL_OPTIMIZATION (orbitals + occupations) on Dirac-Coulomb-Gaunt (GAUNT TRUE) for
+# LiH, 6-31G, r_e = 1.5949 Angstrom. Same input as lih_gnof_c4_full_optimization.inp plus GAUNT; compare the final total energy.
+# Result: Final total -7.9981503717 Eh vs -7.9984184633 Eh without GAUNT (shift 2.680916e-4 Eh, default RI; dense integrals: 2.680915e-4).
+NELEC 4
+BASIS lih-6-31g.gbs
+C4_SPINOR TRUE
+GAUNT TRUE
+FUNCTIONAL GNOF
+PNOF_SUBSPACES 2
+PNOF_COUPLING 2
+FULL_OPTIMIZATION TRUE
+
+GEOMETRY
+Li  0.000000   0.000000   0.000000
+H   0.000000   0.000000   1.594900
+END

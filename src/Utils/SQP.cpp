@@ -197,19 +197,6 @@ BoxEqualityQpResult solveBoxEqualityQp(const Matrix<double>& b, const std::vecto
   std::vector<double> d = d0;
   std::vector<int> status(n, 0);  // 0 free, -1 pinned at lb, +1 pinned at ub
   std::vector<double> fixed_value(n, 0.0);
-  // Textbook primal active-set start: the bounds ACTIVE at the feasible start d0 form the initial working set (the multiplier
-  // test below releases any that should not be). Starting with every variable free makes a variable sitting exactly on its bound
-  // (zero-width step box, as in solveSqp where d0 = 0 and lb-x = 0) produce zero-length blocking steps.
-  {
-    std::vector<int> start(n, 0);
-    std::size_t n_free = n;
-    for (std::size_t i = 0; i < n; ++i) {
-      if (d0[i] - lb[i] <= kZeroTolerance) start[i] = -1;
-      else if (ub[i] - d0[i] <= kZeroTolerance) start[i] = 1;
-      if (start[i] != 0) --n_free;
-    }
-    if (n_free >= m && n_free > 0) status = start;  // keep one degree of freedom per equality constraint
-  }
   // Anti-cycling. With an indefinite Hessian (the sqrt(n_p n_q) pair terms of the PNOF functionals at tiny occupations) the
   // equality-QP's stationary point on a working set is a saddle: the multiplier test releases a bound variable, the saddle pushes
   // it back through its bound (zero-length blocking step), it is re-pinned, and the multiplier test releases it again -- forever.

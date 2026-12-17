@@ -52,6 +52,8 @@ class CholeskyEri {
   // A copy of this tensor with `negative` appended as the negative-signature vectors (same dimension n).
   CholeskyEri withNegative(const std::vector<Matrix<T>>& negative) const;
   std::size_t nNegative() const { return nneg_; }
+  // The same tensor WITHOUT the negative-signature vectors (the Dirac-Coulomb part of a Dirac-Coulomb-Gaunt tensor); a copy.
+  CholeskyEri coulombPart() const;
 
   std::size_t dim0() const { return n_; }
   std::size_t dim1() const { return n_; }

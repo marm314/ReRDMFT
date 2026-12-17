@@ -1,0 +1,15 @@
+# Example ReRDMFT input file: CASSCF(2e, 4 spinors) on Dirac-Coulomb-Gaunt (GAUNT TRUE) for LiH, 6-31G, r_e = 1.5949 Angstrom
+# (same active space as casscf_lih.inp, C4_SPINOR only). Compare the CASSCF total energy with the same input without GAUNT.
+# Result: CASSCF total -7.9963727719 Eh vs -7.9966419048 Eh without GAUNT (shift 2.691329e-4 Eh, default RI).
+NELEC 4
+BASIS lih-6-31g.gbs
+C4_SPINOR TRUE
+GAUNT TRUE
+CASSCF TRUE
+CASSCF_ELECTRONS 2
+CASSCF_SPINORS 4
+
+GEOMETRY
+Li  0.000000   0.000000   0.000000
+H   0.000000   0.000000   1.594900
+END

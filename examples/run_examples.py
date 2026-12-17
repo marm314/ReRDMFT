@@ -15,7 +15,8 @@ Checks per example (reference values live in reference.yaml):
     reference (same label, same occurrence number) within the tolerance (default 1e-6 Ha);
   * the number of such energy lines is unchanged; the geminal occupations n_p (count, sum, max, min per block);
   * optional hand-written 'external' entries (PySCF/literature values from the input comments);
-  * printed h-onebody+Vee+N-N and electronic+nuclear sums equal the printed total energy.
+  * printed h-onebody+Vee+N-N and electronic+nuclear sums equal the printed total energy, and
+    (GAUNT) Vee (Coulomb) + Vee (Gaunt) equals Vee.
 """
 import argparse
 import re
@@ -34,7 +35,7 @@ SLOW_SECONDS = 60.0
 DEFAULT_TOL = 1.0e-6
 DEFAULT_TIMEOUT = 3600.0
 
-ENERGY_RE = re.compile(r"^\s*([^:\n]*[Ee]nerg[^:\n]*?|h-onebody|Vee):\s+(-?\d+\.\d+)\s+Hartree")
+ENERGY_RE = re.compile(r"^\s*([^:\n]*[Ee]nerg[^:\n]*?|h-onebody|Vee(?: \((?:Coulomb|Gaunt)\))?):\s+(-?\d+\.\d+)\s+Hartree")
 # Tracked quantities (by label): SCF totals, final/optimized totals of the functional or CAS runs,
 # UMP2/UCCSD correlation + total energies, and the final energy split h-onebody / Vee.
 TRACKED_RE = re.compile(r"HF energy|DHF \(4C\) energy|^Final total energy|^Optimized total energy|"
@@ -88,7 +89,9 @@ def occupation_stats(text):
 VAL = r"(-?\d+\.\d+)\s+Hartree"
 LINE = lambda label: re.compile(r"^\s*" + label + r"[^:\n]*:\s+" + VAL)
 ELEC, NUC, TOT = LINE("Electronic energy"), LINE("Nuclear repulsion energy"), LINE(r"[^:\n]*[Tt]otal[^:\n]*?energy")
-HONE, VEE, NN = LINE("h-onebody"), LINE("Vee"), LINE("N-N")
+HONE, NN = LINE("h-onebody"), LINE("N-N")
+VEE = re.compile(r"^\s*Vee:\s+" + VAL)  # exact: not the Coulomb/Gaunt split lines below
+VEE_C, VEE_G = re.compile(r"^\s*Vee \(Coulomb\):\s+" + VAL), re.compile(r"^\s*Vee \(Gaunt\):\s+" + VAL)
 
 
 def consistency(text, tol=1e-7):
@@ -104,11 +107,20 @@ def consistency(text, tol=1e-7):
                 if name == "elec": elec = v
                 elif name == "nuc": nuc = v
                 else: comp[name] = v
+        for rx, name in ((VEE_C, "vee_c"), (VEE_G, "vee_g")):
+            m = rx.match(line)
+            if m:
+                comp[name] = float(m.group(1))
+        if "vee_c" in comp and "vee_g" in comp and "vee" in comp:  # GAUNT: Vee (Coulomb) + Vee (Gaunt) = Vee
+            d = comp["vee_c"] + comp["vee_g"] - comp["vee"]
+            if abs(d) > tol:
+                bad.append(f"Vee (Coulomb)+Vee (Gaunt) differs from Vee by {d:+.1e}")
+            comp.pop("vee_c"); comp.pop("vee_g")
         m = TOT.match(line)
         if m:
             last_tot = float(m.group(1))
             comp = {}
-        if len(comp) == 3 and last_tot is not None:
+        if all(k in comp for k in ("h", "vee", "nn")) and last_tot is not None:
             d = comp["h"] + comp["vee"] + comp["nn"] - last_tot
             if abs(d) > tol:
                 bad.append(f"h-onebody+Vee+N-N differs from the total energy {last_tot:.8f} by {d:+.1e}")

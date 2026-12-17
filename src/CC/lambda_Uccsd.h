@@ -1,9 +1,11 @@
 #ifndef RERDMFT_CC_LAMBDA_UCCSD_H
 #define RERDMFT_CC_LAMBDA_UCCSD_H
 
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <iomanip>
+#include <limits>
 #include <ostream>
 #include <sstream>
 #include <string>
@@ -39,6 +41,9 @@ struct CcRdmSettings {
   std::string relaxed_dm1_path, relaxed_gauss_dm1_path;
   CcRelaxedSettings relaxed;
   std::function<void(const Matrix<CcScalar>&, double, std::ostream&)> on_gamma1_relaxed;
+  // GAUNT TRUE: the Dirac-Coulomb part of the integrals; with it the 2-RDM is also streamed against these integrals, giving Vee (Coulomb)
+  // of the report (Vee (Gaunt) = Vee - Vee (Coulomb)). Not owned.
+  const CcIntegrals* coulomb_ints = nullptr;
   double reference_total_energy = 0.0;  // SCF total energy (E_0 + nuclear repulsion), to report the total energy from the densities
 };
 
@@ -56,6 +61,7 @@ struct CcRdmResult {
   double e_total_rdm = 0.0;          // e_elec_rdm + nuclear repulsion (= reference_total_energy - E_0)
   double trace_dm2 = 0.0;            // sum_pq Gamma_pqpq (= N(N-1))
   double e_onebody = 0.0;            // Re sum h gamma (h-onebody)
+  double vee_coulomb = std::numeric_limits<double>::quiet_NaN();  // 2-RDM against CcRdmSettings::coulomb_ints (NaN: not requested)
   double nuclear_repulsion = 0.0;    // reference_total_energy - E_0
   double n_electrons = 0.0;          // number of occupied reference spinors (frozen core included)
 };
@@ -72,7 +78,9 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
 // Vee = E_total - h-onebody - N-N (it agrees with the two-body part of the 2-RDM energy).
 inline void printCcEnergyDecomposition(std::ostream& log, const CcRdmResult& rdm, double total_energy) {
   const double exact = 0.5 * rdm.n_electrons * (rdm.n_electrons - 1.0);
-  printEnergyComponents(log, 2, rdm.e_onebody, total_energy - rdm.e_onebody - rdm.nuclear_repulsion, rdm.nuclear_repulsion);
+  const double vee = total_energy - rdm.e_onebody - rdm.nuclear_repulsion;
+  printEnergyComponents(log, 2, rdm.e_onebody, vee, rdm.nuclear_repulsion,
+                        std::isnan(rdm.vee_coulomb) ? std::numeric_limits<double>::quiet_NaN() : vee - rdm.vee_coulomb);
   if (rdm.have_2rdm_energy) {
     printEnergyLine(log, 2, "Tr(2-RDM)", 0.5 * rdm.trace_dm2, "");
     printEnergyLine(log, 2, "exact N(N-1)/2", exact, "");

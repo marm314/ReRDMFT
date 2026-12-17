@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cctype>
 #include <array>
+#include <any>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -72,6 +73,7 @@
 #include "RkbDensityMatrix.h"
 #include "RkbFockMatrix.h"
 #include "GauntMode.h"
+#include "PnofGauntTexCheck.h"
 #include "RkbGaunt.h"
 #include "RkbHamiltonian.h"
 #include "RkbMoTransform.h"
@@ -297,9 +299,10 @@ template <typename T>
 void printEnergyDecompositionMo(std::ostream& out, const rerdmft::Matrix<T>& h_mo,
                                  const std::vector<double>& occupations,
                                  const rerdmft::Matrix<std::complex<double>>& rotation,
-                                 double electronic_energy, double nuclear_repulsion_energy) {
+                                 double electronic_energy, double nuclear_repulsion_energy,
+                                 double vee_gaunt = std::numeric_limits<double>::quiet_NaN()) {
   const double h_onebody = oneBodyEnergyFromOccupations(h_mo, occupations, rotation);
-  rerdmft::printEnergyComponents(out, 4, h_onebody, electronic_energy - h_onebody, nuclear_repulsion_energy);
+  rerdmft::printEnergyComponents(out, 4, h_onebody, electronic_energy - h_onebody, nuclear_repulsion_energy, vee_gaunt);
 }
 
 // Trace of the diagonal-D 2-RDM ansatz of Hessian_opt/HartreeExchangeGradient.h,
@@ -376,10 +379,15 @@ inline rerdmft::PccdRdm pccdRdmFromState(const std::vector<double>& state, std::
 // repulsion/Total energy lines -- see traceDH's own comment for the physics.
 template <typename T>
 void printEnergyDecomposition(const rerdmft::Matrix<T>& density, const rerdmft::Matrix<T>& h_one_body,
-                               double electronic_energy, double nuclear_repulsion_energy) {
+                               double electronic_energy, double nuclear_repulsion_energy,
+                               double vee_gaunt = std::numeric_limits<double>::quiet_NaN()) {
   const double h_onebody = traceDH(density, h_one_body);
   printEnergyLine("h-onebody", h_onebody);
   printEnergyLine("Vee", electronic_energy - h_onebody);
+  if (!std::isnan(vee_gaunt)) {  // GAUNT TRUE: Vee = Vee (Coulomb) + Vee (Gaunt)
+    printEnergyLine("  Vee (Coulomb)", electronic_energy - h_onebody - vee_gaunt);
+    printEnergyLine("  Vee (Gaunt)", vee_gaunt);
+  }
   printEnergyLine("N-N", nuclear_repulsion_energy);
 }
 
@@ -1561,8 +1569,15 @@ std::string buildFunctionalReport(const std::string& label, const rerdmft::Matri
                                std::string(" Hartree (") + (optimized_total_energy <= total_energy ? "<=" : ">") +
                                    " the initial-occupations value above, as expected for a minimization)");
     }
+    double jk_vee_gaunt = std::numeric_limits<double>::quiet_NaN();  // GAUNT TRUE: Vee - Vee (Coulomb), see buildPnofFunctionalReport
+    if (const auto eri_coulomb = rerdmft::coulombPartOf(eri, full_opt)) {
+      const rerdmft::Matrix<T> h_zero(h.rows(), h.cols(), T{});
+      const auto occ_full = embed(sqp_result.x);
+      jk_vee_gaunt = rerdmft::jkFunctionalEnergy(h_zero, eri, occ_full, functional, f_l) -
+                     rerdmft::jkFunctionalEnergy(h_zero, *eri_coulomb, occ_full, functional, f_l);
+    }
     printEnergyDecompositionMo(out, h, embed(sqp_result.x), rerdmft::Matrix<std::complex<double>>(),
-                                sqp_result.objective_value, nuclear_repulsion_energy);
+                                sqp_result.objective_value, nuclear_repulsion_energy, jk_vee_gaunt);
     printJkTwoRdmTrace(out, functional, embed(sqp_result.x), f_l);
     // Rounds to the SAME 5 decimals actually printed below, so the
     // reported sum matches what a reader would get by adding up the
@@ -2036,6 +2051,16 @@ std::string buildPnofFunctionalReport(const std::string& label, const rerdmft::M
     const auto two_rdm = rerdmft::buildPnofTwoRdm(functional, geminals, occ, relativistic);
     return rerdmft::pnofElectronicEnergy(functional, h, eri, occ, geminals, two_rdm, relativistic);
   };
+  // GAUNT TRUE: Vee (Gaunt) = Vee - Vee (Coulomb), both the two-electron energy at these occupations (h = 0) with the full resp. the
+  // Dirac-Coulomb-only integrals; NaN when there is no Coulomb-only integral set to split against.
+  const auto eri_coulomb = rerdmft::coulombPartOf(eri, full_opt);
+  const auto veeGaunt = [&](const std::vector<double>& occ_full) {
+    if (!eri_coulomb) return std::numeric_limits<double>::quiet_NaN();
+    const rerdmft::Matrix<T> h_zero(h.rows(), h.cols(), T{});
+    const auto two_rdm = rerdmft::buildPnofTwoRdm(functional, geminals, occ_full, relativistic);
+    return rerdmft::pnofElectronicEnergy(functional, h_zero, eri, occ_full, geminals, two_rdm, relativistic) -
+           rerdmft::pnofElectronicEnergy(functional, h_zero, *eri_coulomb, occ_full, geminals, two_rdm, relativistic);
+  };
 
   const double initial_electronic_energy = value_fn(x0);
   const double initial_total_energy = initial_electronic_energy + nuclear_repulsion_energy;
@@ -2098,7 +2123,7 @@ std::string buildPnofFunctionalReport(const std::string& label, const rerdmft::M
     rerdmft::printEnergyLine(out, 4, "Optimized total energy", optimized_total_energy,
                              " Hartree (READ_OCCUPANCIES: no occupation-number optimization performed)");
     printEnergyDecompositionMo(out, h, optimized_occ, rerdmft::Matrix<std::complex<double>>(),
-                                optimized_electronic_energy, nuclear_repulsion_energy);
+                                optimized_electronic_energy, nuclear_repulsion_energy, veeGaunt(optimized_occ));
     printPnofTwoRdmTrace(out, functional, geminals, optimized_occ, n_total, relativistic);
     out << "    Optimized geminal occupation numbers (n_p, both members of each Kramers/spin "
            "pair share this value; fixed 5 decimals):\n";
@@ -2177,7 +2202,7 @@ std::string buildPnofFunctionalReport(const std::string& label, const rerdmft::M
                                std::string(" Hartree (") + (optimized_total_energy <= initial_total_energy ? "<=" : ">") +
                                    " the initial-occupations value above, as expected for a minimization)");
       printEnergyDecompositionMo(out, h, embed(sqp_result.x), rerdmft::Matrix<std::complex<double>>(),
-                                  sqp_result.objective_value, nuclear_repulsion_energy);
+                                  sqp_result.objective_value, nuclear_repulsion_energy, veeGaunt(embed(sqp_result.x)));
       printPnofTwoRdmTrace(out, functional, geminals, embed(sqp_result.x), n_total, relativistic);
       out << "    Optimized geminal occupation numbers (n_p, both members of each Kramers/spin "
              "pair share this value; fixed 5 decimals):\n";
@@ -2325,7 +2350,7 @@ std::string buildPnofFunctionalReport(const std::string& label, const rerdmft::M
       }
       const auto final_occ = embedGammas(lbfgs_result.x);
       printEnergyDecompositionMo(out, h, final_occ, rerdmft::Matrix<std::complex<double>>(),
-                                  lbfgs_result.objective_value, nuclear_repulsion_energy);
+                                  lbfgs_result.objective_value, nuclear_repulsion_energy, veeGaunt(final_occ));
       printPnofTwoRdmTrace(out, functional, geminals, final_occ, n_total, relativistic);
       out << "    Optimized geminal occupation numbers (n_p, both members of each Kramers/spin "
              "pair share this value; fixed 5 decimals):\n";
@@ -2672,7 +2697,8 @@ template <typename T, typename Eri>
 void runUccsdStage(const std::string& label, const rerdmft::Input& input, const std::string& input_path,
                    const std::string& method_tag, const rerdmft::Matrix<T>& h_mo, const Eri& eri, std::size_t eri_shift,
                    const rerdmft::CcOrbitalSpaces& spaces, double scf_total_energy, std::ostringstream& log,
-                   const rerdmft::CartesianSpinors* gauss = nullptr) {
+                   const rerdmft::CartesianSpinors* gauss = nullptr,
+                   const std::shared_ptr<const rerdmft::SymmetricEri<std::complex<double>>>& coulomb_dense = nullptr) {
   rerdmft::UccsdSettings settings;
   settings.max_iterations = input.cc_max_iterations();
   settings.convergence = input.cc_convergence();
@@ -2725,6 +2751,16 @@ void runUccsdStage(const std::string& label, const rerdmft::Input& input, const 
     rdm.gauss_settings.threshold = input.cc_rdm_threshold();
     rdm.gauss_settings.max_memory_gb = input.cc_rdm_maxmem();
     rdm.gauss_settings.unnormalized_primitives = input.cc_rdm_cnorm1();
+  }
+  // GAUNT TRUE: the Dirac-Coulomb part of these integrals (Cholesky/RI: their own Gaunt tail dropped; dense: the pre-Gaunt tensor)
+  // so the density-matrix report can split Vee into Vee (Coulomb) + Vee (Gaunt).
+  rerdmft::FullOptSettings companion;
+  companion.coulomb_eri = coulomb_dense;
+  const auto eri_coulomb = rerdmft::coulombPartOf(eri, companion);
+  std::unique_ptr<rerdmft::CcIntegrals> coulomb_source;
+  if (eri_coulomb) {
+    coulomb_source = rerdmft::makeCcIntegrals(*eri_coulomb, eri_shift);
+    rdm.coulomb_ints = coulomb_source.get();
   }
   rerdmft::runUccsdRdmReport(label, h_mo, eri, eri_shift, spaces, settings, rdm, scf_total_energy, log);
 }
@@ -2839,7 +2875,8 @@ template <typename T, typename Eri>
 void runCasscfStage(const std::string& label, const rerdmft::Input& input, const rerdmft::Matrix<T>& h_mo, const Eri& eri,
                     std::size_t first_spinor, double nuclear_repulsion_energy, double scf_total_energy, std::ostringstream& log,
                     rerdmft::RestartCapture* capture = nullptr, const rerdmft::RestartData* restart = nullptr,
-                    const RdmRequest* rdm = nullptr) {
+                    const RdmRequest* rdm = nullptr,
+                    const std::any& coulomb_companion = std::any()) {  // GAUNT, dense: Dirac-Coulomb MO integrals (FullOptSettings::coulomb_eri)
   const std::size_t n = h_mo.rows();
   const std::size_t n_core_spinors = static_cast<std::size_t>(input.n_electrons() - input.casscf_electrons());
   const std::size_t n_active = static_cast<std::size_t>(input.casscf_spinors());
@@ -2872,6 +2909,7 @@ void runCasscfStage(const std::string& label, const rerdmft::Input& input, const
   rerdmft::printEnergyLine(log, 4, restart != nullptr ? "Total energy of the restart file" : "SCF total energy", scf_total_energy);
   try {
     rerdmft::FullOptSettings settings = fullOptSettings(input);
+    settings.coulomb_eri = coulomb_companion;
     settings.checkpoint = nullptr;
     settings.reference_total_energy = scf_total_energy;
     if (restart != nullptr) settings.reference_label = "Relative to restart file energy";
@@ -3416,8 +3454,18 @@ std::string buildPccdFunctionalReport(const std::string& label, const rerdmft::M
       << z_result.z_residual_norm << std::defaultfloat << std::setprecision(6) << ")\n";
   printOcc(out, occupations);
   rerdmft::printEnergyLine(out, 4, "Total energy (fixed orbitals)", total_energy);
+  double pccd_vee_gaunt = std::numeric_limits<double>::quiet_NaN();  // GAUNT TRUE: Vee - Vee (Coulomb) at the same amplitudes
+  if (const auto eri_coulomb = rerdmft::coulombPartOf(eri, full_opt)) {
+    const rerdmft::Matrix<T> h_zero(h.rows(), h.cols(), T{});
+    const auto full_rdm = rerdmft::buildPccdFullTwoRdm(reps, bar, n_core, n_occ, n_vir, rdm, occupations, n_total);
+    const auto pair_of = rerdmft::buildPccdPairOf(reps, bar, n_total);
+    pccd_vee_gaunt = rerdmft::hartreeExchangeEnergy(h_zero, eri, occupations, full_rdm.two_rdm_h, full_rdm.two_rdm_x, pair_of,
+                                                    full_rdm.two_rdm_l1, full_rdm.two_rdm_l2) -
+                     rerdmft::hartreeExchangeEnergy(h_zero, *eri_coulomb, occupations, full_rdm.two_rdm_h, full_rdm.two_rdm_x, pair_of,
+                                                    full_rdm.two_rdm_l1, full_rdm.two_rdm_l2);
+  }
   printEnergyDecompositionMo(out, h, occupations, rerdmft::Matrix<std::complex<double>>(), electronic_energy,
-                              nuclear_repulsion_energy);
+                              nuclear_repulsion_energy, pccd_vee_gaunt);
   printPccdTwoRdmTrace(out, reps, bar, n_core, n_occ, n_vir, rdm, occupations, n_total);
 
   rerdmft::FullOptResult full_result;
@@ -5152,6 +5200,7 @@ int main(int argc, char** argv) {
         const auto h_mo_restart = rerdmft::rkbMoOneElectronTransform(h_rkb, c_dhf_restart);
         kramersStructureTestOneBody(c4_structure_log, "C4_DHF (READ_RESTART)", h_mo_restart, /*repairs_if_failed=*/false);
         rerdmft::SymmetricEri<std::complex<double>> c4_mo_sym_r;
+        std::shared_ptr<const rerdmft::SymmetricEri<std::complex<double>>> c4_coulomb_companion_r;  // GAUNT: see c4_coulomb_companion
         rerdmft::CholeskyEri<std::complex<double>> c4_mo_chol_r;
         // USE_RI (READ_RESTART): the MO-RI tensor straight from c_dhf_restart, the SAME
         // ri_direct_source_r built above -- no AO-level Cholesky/dense representation at all,
@@ -5176,7 +5225,10 @@ int main(int argc, char** argv) {
           c4_mo_chol_r = rerdmft::rkbCholeskyToMo(rkb_cholesky, c_dhf_restart, dim / 2, input.cholesky_threshold());
         } else {
           c4_mo_sym_r = rerdmft::rkbMoTwoElectronSymmetric(c4_spinor_eri, c_dhf_restart);
-          if (input.gaunt()) c4_mo_sym_r.addScaled(rerdmft::rkbMoTwoElectronSymmetric(c4_gaunt_eri_r, c_dhf_restart));
+          if (input.gaunt()) {
+            c4_coulomb_companion_r = std::make_shared<const rerdmft::SymmetricEri<std::complex<double>>>(c4_mo_sym_r);
+            c4_mo_sym_r.addScaled(rerdmft::rkbMoTwoElectronSymmetric(c4_gaunt_eri_r, c_dhf_restart));
+          }
         }
         logTiming("C4_DHF MO integral transform complete (READ_RESTART)", t_start, t_checkpoint, timing_records);
         // Same early release as the non-restart C4_DHF path: only keep the big AO-basis RKB
@@ -5210,11 +5262,13 @@ int main(int argc, char** argv) {
                                                restartFingerprint, restart_nuclear_repulsion);
         };
         const auto dhf_functional_r = [&](const auto& eri_any, const auto& eri_full_factory) {
+          rerdmft::FullOptSettings c4_full_opt_r = fullOptSettings(input);
+          c4_full_opt_r.coulomb_eri = c4_coulomb_companion_r;
           if (isPccdFunctionalName(input.functional())) {
             return buildPccdFunctionalReport(
                 "C4_DHF", h_mo_restart, eri_any, dim - n_negative_r, n_negative_r, input.n_electrons(),
                 restart_nuclear_repulsion, input.pccd_frozen_pairs(), input.pccd_active_pairs(),
-                input.pccd_amplitude_solver(), fullOptSettings(input), input.full_optimization_4c_neg(),
+                input.pccd_amplitude_solver(), c4_full_opt_r, input.full_optimization_4c_neg(),
                 t_start, t_checkpoint, timing_records, &c4_restart, eri_full_factory, &ro.data.amplitudes, ukb_direct_ptr_r,
                 nullptr, &c4_restart_neg, &ro.data);
           }
@@ -5222,14 +5276,14 @@ int main(int argc, char** argv) {
             return buildPnofFunctionalReport(
                 "C4_DHF", h_mo_restart, eri_any, dim - n_negative_r, n_negative_r, input.n_electrons(), input.functional(),
                 restart_nuclear_repulsion, input.pnof_subspaces(), input.pnof_coupling(), /*relativistic=*/true,
-                input.sqp_pnof_occ(), input.debug(), fullOptSettings(input),
+                input.sqp_pnof_occ(), input.debug(), c4_full_opt_r,
                 input.full_optimization_4c_neg(), t_start, t_checkpoint, timing_records, &c4_restart, eri_full_factory,
                 &ro.data.occupations, occ_in, ukb_direct_ptr_r, nullptr, &c4_restart_neg);
           }
           return buildFunctionalReport(
               "C4_DHF", h_mo_restart, eri_any, dummyEnergies(dim - n_negative_r), n_negative_r, input.n_electrons(),
               input.jk_frozen_pairs(), input.jk_active_pairs(), input.temperature(), input.functional(),
-              input.occupation_init(), restart_nuclear_repulsion, input.debug(), fullOptSettings(input), input.full_optimization_4c_neg(), t_start, t_checkpoint,
+              input.occupation_init(), restart_nuclear_repulsion, input.debug(), c4_full_opt_r, input.full_optimization_4c_neg(), t_start, t_checkpoint,
               timing_records, &c4_restart, eri_full_factory, &ro.data.occupations, occ_in, ukb_direct_ptr_r, nullptr,
               &c4_restart_neg);
         };
@@ -5237,7 +5291,7 @@ int main(int argc, char** argv) {
           // No-pair CASSCF on the positive-energy spinors of the restart file
           if (input.use_ri()) runCasscfStage("C4_SPINOR", input, h_mo_restart, ri_c4_mo_eri_r, n_negative_r, restart_nuclear_repulsion, ro.data.total_energy, casscf_c4_log, &c4_restart, &ro.data);
           else if (input.cholesky()) runCasscfStage("C4_SPINOR", input, h_mo_restart, c4_mo_chol_r, n_negative_r, restart_nuclear_repulsion, ro.data.total_energy, casscf_c4_log, &c4_restart, &ro.data);
-          else runCasscfStage("C4_SPINOR", input, h_mo_restart, c4_mo_sym_r, n_negative_r, restart_nuclear_repulsion, ro.data.total_energy, casscf_c4_log, &c4_restart, &ro.data);
+          else runCasscfStage("C4_SPINOR", input, h_mo_restart, c4_mo_sym_r, n_negative_r, restart_nuclear_repulsion, ro.data.total_energy, casscf_c4_log, &c4_restart, &ro.data, nullptr, c4_coulomb_companion_r);
         } else if (input.use_ri()) {
           // FULL_OPTIMIZATION_4C_NEG + USE_RI: unlike CHOLESKY's own full_chol_factory, no
           // SEPARATE rebuild is needed -- `ri_c4_mo_eri_r` is ALREADY built over the full,
@@ -6400,6 +6454,8 @@ int main(int argc, char** argv) {
       // and HESSIAN_MEAN_FIELD (see the NON_REL/X2C comments). (c4_dense hoisted above, before the RkbCholesky build decision.)
       rerdmft::Tensor4<std::complex<double>> eri_mo;
       rerdmft::SymmetricEri<std::complex<double>> c4_mo_sym;
+      // GAUNT, dense: the Dirac-Coulomb MO integrals alone (before the Gaunt tensor is added), for the Vee (Coulomb) + Vee (Gaunt) split.
+      std::shared_ptr<const rerdmft::SymmetricEri<std::complex<double>>> c4_coulomb_companion;
       rerdmft::CholeskyEri<std::complex<double>> c4_mo_chol;
       rerdmft::RiMoEri ri_dhf_mo_eri;  // USE_RI TRUE: RI-MO tensor, no AO Cholesky/dense at all
       const auto transformToMo = [&]() {
@@ -6440,7 +6496,18 @@ int main(int argc, char** argv) {
         if (!input.use_ri() && (!use_cholesky_integrals || input.debug())) {
           c4_mo_sym = rerdmft::rkbMoTwoElectronSymmetric(c4_spinor_eri, dhf_result.c_dhf);
           // Dirac-Coulomb-Gaunt: V = V_C + V_G in the MO basis (same symmetry class, same store).
-          if (input.gaunt()) c4_mo_sym.addScaled(rerdmft::rkbMoTwoElectronSymmetric(c4_gaunt_eri, dhf_result.c_dhf));
+          if (input.gaunt()) {
+            c4_coulomb_companion = std::make_shared<const rerdmft::SymmetricEri<std::complex<double>>>(c4_mo_sym);
+            c4_mo_sym.addScaled(rerdmft::rkbMoTwoElectronSymmetric(c4_gaunt_eri, dhf_result.c_dhf));
+          }
+          if (input.gaunt() && std::getenv("RERDMFT_GAUNT_TEX_CHECK")) {
+            // Diagnostic: doc/rel_pnofs.tex Gaunt equations vs the code's literal pair integrals, on the DHF spinors.
+            const bool ok = rerdmft::pnofGauntTexCheck(std::cout, c4_mo_sym, rerdmft::rkbMoTwoElectronSymmetric(c4_gaunt_eri, dhf_result.c_dhf),
+                                                       c4_mo_sym.dim() / 2);
+            std::cout << "  " << (ok ? "[PASS]" : "[FAIL]") << " PNOF Gaunt energy equals the doc/rel_pnofs.tex equations\n";
+            const bool ok_pccd = rerdmft::pccdGauntTexCheck(std::cout, c4_mo_sym, c4_mo_sym.dim() / 2, 8);
+            std::cout << "  " << (ok_pccd ? "[PASS]" : "[FAIL]") << " pCCD Gaunt coefficients equal the doc/kr_pccd.tex equations\n";
+          }
         } else if (!input.use_ri() && input.hessian_mean_field()) {
           c4_mo_sym = rerdmft::symmetricFromCholesky(c4_mo_chol);
         }
@@ -6527,6 +6594,7 @@ int main(int argc, char** argv) {
         rerdmft::RiMoEri ri_cc;
         rerdmft::CholeskyEri<std::complex<double>> chol_cc;
         rerdmft::SymmetricEri<std::complex<double>> sym_cc;
+        std::shared_ptr<const rerdmft::SymmetricEri<std::complex<double>>> sym_cc_coulomb;  // GAUNT: Dirac-Coulomb part of sym_cc
         if (c4_core_start) {
           c_hf = x_full * c4_scf_vecs;
           h_cc = rerdmft::rkbMoOneElectronTransform(h_rkb, c_hf);
@@ -6534,6 +6602,7 @@ int main(int argc, char** argv) {
           else if (use_cholesky_integrals) chol_cc = rerdmft::rkbCholeskyToMo(rkb_cholesky, c_hf, h_cc.rows() / 2, input.cholesky_threshold());
           else {
             sym_cc = rerdmft::rkbMoTwoElectronSymmetric(c4_spinor_eri, c_hf);
+            if (input.gaunt()) sym_cc_coulomb = std::make_shared<const rerdmft::SymmetricEri<std::complex<double>>>(sym_cc);
             if (input.gaunt()) sym_cc.addScaled(rerdmft::rkbMoTwoElectronSymmetric(c4_gaunt_eri, c_hf));
           }
         }
@@ -6544,7 +6613,7 @@ int main(int argc, char** argv) {
         const rerdmft::CartesianSpinors* cs_ptr = cs_gau ? &*cs_gau : nullptr;
         if (input.use_ri()) runUccsdStage("C4_SPINOR", input, input_path, "4c", h_cc, c4_core_start ? ri_cc : ri_dhf_mo_eri, 0, cc_spaces, e_scf, uccsd_c4_log, cs_ptr);
         else if (use_cholesky_integrals) runUccsdStage("C4_SPINOR", input, input_path, "4c", h_cc, c4_core_start ? chol_cc : c4_mo_chol, 0, cc_spaces, e_scf, uccsd_c4_log, cs_ptr);
-        else runUccsdStage("C4_SPINOR", input, input_path, "4c", h_cc, c4_core_start ? sym_cc : c4_mo_sym, 0, cc_spaces, e_scf, uccsd_c4_log, cs_ptr);
+        else runUccsdStage("C4_SPINOR", input, input_path, "4c", h_cc, c4_core_start ? sym_cc : c4_mo_sym, 0, cc_spaces, e_scf, uccsd_c4_log, cs_ptr, c4_core_start ? sym_cc_coulomb : c4_coulomb_companion);
         logTiming("C4_SPINOR UCCSD complete", t_start, t_checkpoint, timing_records);
       }
       if (input.casscf()) {
@@ -6569,7 +6638,7 @@ int main(int argc, char** argv) {
         const RdmRequest* rdm_ptr = input.casscf_rdm() ? &rdm_req : nullptr;
         if (input.use_ri()) runCasscfStage("C4_SPINOR", input, h_mo, ri_dhf_mo_eri, n_neg, e_nuc, e_scf, casscf_c4_log, &casscf_restart, nullptr, rdm_ptr);
         else if (use_cholesky_integrals) runCasscfStage("C4_SPINOR", input, h_mo, c4_mo_chol, n_neg, e_nuc, e_scf, casscf_c4_log, &casscf_restart, nullptr, rdm_ptr);
-        else runCasscfStage("C4_SPINOR", input, h_mo, c4_mo_sym, n_neg, e_nuc, e_scf, casscf_c4_log, &casscf_restart, nullptr, rdm_ptr);
+        else runCasscfStage("C4_SPINOR", input, h_mo, c4_mo_sym, n_neg, e_nuc, e_scf, casscf_c4_log, &casscf_restart, nullptr, rdm_ptr, c4_coulomb_companion);
         writeRestartFile<std::complex<double>>(casscf_c4_log, input, "4C", casscf_restart, dhf_result.c_dhf, h_rkb, s_full, h_mo,
                                                rerdmft::basisFingerprint(large_basis.functions()), e_nuc);
         writeC4Aimpac(input, input_path, dhf_result.c_dhf, aimpacView(casscf_restart), rerdmft::RestartCapture(),
@@ -6759,11 +6828,13 @@ int main(int argc, char** argv) {
                                                rerdmft::basisFingerprint(large_basis.functions()), dhf_result.nuclear_repulsion_energy);
         };
         const auto dhf_functional = [&](const auto& eri_any, const auto& eri_full_factory) {
+          rerdmft::FullOptSettings c4_full_opt = fullOptSettings(input);
+          c4_full_opt.coulomb_eri = c4_coulomb_companion;
           if (isPccdFunctionalName(input.functional())) {
             return buildPccdFunctionalReport(
                 "C4_DHF", h_mo, eri_any, h_mo.rows() - n_negative, n_negative, input.n_electrons(),
                 dhf_result.nuclear_repulsion_energy, input.pccd_frozen_pairs(),
-                input.pccd_active_pairs(), input.pccd_amplitude_solver(), fullOptSettings(input),
+                input.pccd_active_pairs(), input.pccd_amplitude_solver(), c4_full_opt,
                 input.full_optimization_4c_neg(), t_start, t_checkpoint, timing_records,
                 &c4_restart, eri_full_factory, nullptr, ukb_direct_ptr, nullptr, &c4_restart_neg);
           }
@@ -6772,7 +6843,7 @@ int main(int argc, char** argv) {
                 "C4_DHF", h_mo, eri_any, h_mo.rows() - n_negative, n_negative, input.n_electrons(),
                 input.functional(), dhf_result.nuclear_repulsion_energy, input.pnof_subspaces(),
                 input.pnof_coupling(), /*relativistic=*/true, input.sqp_pnof_occ(), input.debug(),
-                fullOptSettings(input),
+                c4_full_opt,
                 input.full_optimization_4c_neg(), t_start, t_checkpoint, timing_records, &c4_restart, eri_full_factory,
                 nullptr, occ_in, ukb_direct_ptr, nullptr, &c4_restart_neg);
           }
@@ -6781,7 +6852,7 @@ int main(int argc, char** argv) {
               input.n_electrons(), input.jk_frozen_pairs(), input.jk_active_pairs(),
               input.temperature(), input.functional(),
               input.occupation_init(), dhf_result.nuclear_repulsion_energy, input.debug(),
-              fullOptSettings(input),
+              c4_full_opt,
               input.full_optimization_4c_neg(), t_start, t_checkpoint,
               timing_records, &c4_restart, eri_full_factory, nullptr, occ_in, ukb_direct_ptr, nullptr,
               &c4_restart_neg);
@@ -7554,8 +7625,8 @@ int main(int argc, char** argv) {
     printEnergyLine("Nuclear repulsion energy", dhf_result.nuclear_repulsion_energy);
     printEnergyLine("Total DHF (4C) energy", dhf_result.total_energy);
     printEnergyDecomposition(dhf_result.density_matrix, h_rkb, dhf_result.electronic_energy,
-                              dhf_result.nuclear_repulsion_energy);
-    if (input.gaunt()) printEnergyLine("Gaunt energy (included in Vee)", dhf_result.gaunt_energy);
+                              dhf_result.nuclear_repulsion_energy,
+                              input.gaunt() ? dhf_result.gaunt_energy : std::numeric_limits<double>::quiet_NaN());
     std::cout << std::setprecision(6);
 
     std::cout << "\nConverged one-body (Fock_ortho) state energies (Kramers pairs, even/odd "

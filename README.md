@@ -48,7 +48,7 @@ Case-insensitive, one per line, optional `=` (`DEBUG TRUE` = `DEBUG=TRUE`);
 | `X2C` | bool | `FALSE` | Run the X2C-HF SCF (see *X2C*). |
 | `X2C_NORM` | bool | `TRUE` | `X2C`: renormalized X2C-1e core `R†hR`; `FALSE` uses the raw `h` with the large-component overlap. |
 | `C4_SPINOR` | bool | `FALSE` | Run the 4-component DHF SCF (`C4_DHF`), Kramers-restricted, even `NELEC`. |
-| `GAUNT` | bool | `FALSE` | Add the Gaunt interaction (Dirac-Coulomb-Gaunt) to the `C4_SPINOR` electron repulsion; works with every integral representation and stage. |
+| `GAUNT` | bool | `FALSE` | Add the Gaunt interaction (Dirac-Coulomb-Gaunt) to the `C4_SPINOR` electron repulsion; works with every integral representation and stage; the final energy reports split Vee into Coulomb and Gaunt parts. |
 | `CARTESIAN` | bool | `TRUE` | `NON_REL` only: Cartesian (`TRUE`) or spherical AOs; `X2C`/`C4_SPINOR` are always spherical. |
 | `SPEED_OF_LIGHT` | double | CODATA | Speed of light (a.u.). |
 | `DIIS` | bool | `TRUE` | Pulay DIIS in every SCF loop; `FALSE` = linear density mixing. |
@@ -367,6 +367,7 @@ point to keep a backup). Example: `examples/lih_gnof_read_restart.inp`.
 | `RERDMFT_PCCD_FIX_AMPLITUDES` | Any value, with `READ_OCCUPANCIES` + `FUNCTIONAL PCCD`: t, z built from `OCC.in` are never solved. |
 | `RERDMFT_MINMAX_CURVATURE_PROBE` | Any value, with the ADAM min-max (`CASSCF_4C_NEG`, `MINMAX_ORBITAL_OPTIMIZER ADAM`): prints finite-difference curvatures of a few electron-positron and ordinary rotations at the end (expect ~ -4c^2 n and > 0). |
 | `RERDMFT_DET_PROBE` | Any value, with `FULL_OPTIMIZATION`/`CASSCF`: before the loop, repeats each building block of an orbital step and compares the results bit for bit, and prints hashes of the starting state (equal hashes in two runs = identical start). Runs with several OpenMP threads are not bit-reproducible (summation order); `OMP_NUM_THREADS=1` is. |
+| `RERDMFT_HV_CHECK` | Any value, with `NEO` and `FULL_OPTIMIZATION`: checks the matrix-free Hessian-vector product against finite differences of the gradient along random directions (the RI route, which `DEBUG` cannot reach). |
 | `RERDMFT_RI_HV_REFERENCE` | Any value: `USE_RI` products use the element-by-element reference code (same results, much slower). |
 | `SWITCH_SIGN_ERI` | Any value: flips the sign of every electron-repulsion integral (diagnostic; dense integrals only). |
 

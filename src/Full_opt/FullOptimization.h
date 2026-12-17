@@ -1,10 +1,12 @@
 #ifndef RERDMFT_FULLOPTIMIZATION_H
 #define RERDMFT_FULLOPTIMIZATION_H
 
+#include <any>
 #include <complex>
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -15,6 +17,7 @@
 #include "Casci.h"
 #include "CholeskyEri.h"
 #include "Matrix.h"
+#include "SymmetricEri.h"
 #include "PNOFs.h"
 #include "pCCD.h"
 #include "Tensor4.h"
@@ -54,6 +57,11 @@ struct FullOptResult;
 
 struct FullOptSettings {
   bool enabled = false;
+  // GAUNT TRUE, dense integrals: the Dirac-Coulomb part of the MO integrals (before the Gaunt tensor was added), in the same basis as
+  // the integrals handed to the run, as a std::shared_ptr<const SymmetricEri<std::complex<double>>>. With it the final report splits
+  // Vee into Vee (Coulomb) + Vee (Gaunt) (the Coulomb part = the same energy at the same orbitals/occupations/amplitudes with these
+  // integrals). The Cholesky and RI containers carry their Gaunt vectors/rows themselves (CholeskyEri::coulombPart, RiMoEri::coulombPart).
+  std::any coulomb_eri;
   // FUNCTIONAL_INIT CORE: the functional stage starts from the core-Hamiltonian orbitals (output labels only).
   bool core_start = false;
   // GNOF_FROZEN_DYNAMIC (Input): carried here because this struct is already the Input -> PNOF report channel.
@@ -172,6 +180,14 @@ struct FullOptSettings {
     double start_energy = std::numeric_limits<double>::quiet_NaN();
   } saddle;
 };
+
+// GAUNT TRUE: the Dirac-Coulomb part of the integrals `eri` (same basis, no rotation), or nullptr when there is nothing to split off
+// (no Gaunt, NON_REL/X2C, dense integrals without FullOptSettings::coulomb_eri). Used by the reports to print Vee (Coulomb) + Vee (Gaunt).
+template <typename E>
+std::shared_ptr<const E> coulombPartOf(const E&, const FullOptSettings&) { return nullptr; }
+std::shared_ptr<const SymmetricEri<std::complex<double>>> coulombPartOf(const SymmetricEri<std::complex<double>>& eri, const FullOptSettings& s);
+std::shared_ptr<const CholeskyEri<std::complex<double>>> coulombPartOf(const CholeskyEri<std::complex<double>>& eri, const FullOptSettings& s);
+std::shared_ptr<const RiMoEri> coulombPartOf(const RiMoEri& eri, const FullOptSettings& s);
 
 // FUNCTIONAL_DIRECT_4C (C4_SPINOR only, Input.h): the fixed UKB-basis data an ADAM orbital-rotation
 // run needs to build the generalized Fock directly from UKB AO integrals (Hessian_opt/

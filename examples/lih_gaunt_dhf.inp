@@ -1,0 +1,14 @@
+# Example ReRDMFT input file: Dirac-Coulomb-Gaunt Hartree-Fock (GAUNT TRUE) for LiH, 6-31G, at r_e = 1.5949 Angstrom.
+# GAUNT adds the Gaunt interaction -alpha1.alpha2/r12 to the 4-component Coulomb repulsion; it needs C4_SPINOR and works with
+# every integral representation (default USE_RI; also USE_RI FALSE, CHOLESKY, SCF_DIRECT_4C). Remove GAUNT for Dirac-Coulomb.
+# The Gaunt energy is printed as its own line after the SCF; compare the total with the same input without GAUNT.
+# Result: DHF total -7.9798047181 Eh vs -7.9800761582 Eh without GAUNT (Gaunt energy 2.714487e-4 Eh, default RI).
+NELEC 4
+BASIS lih-6-31g.gbs
+C4_SPINOR TRUE
+GAUNT TRUE
+
+GEOMETRY
+Li  0.000000   0.000000   0.000000
+H   0.000000   0.000000   1.594900
+END
