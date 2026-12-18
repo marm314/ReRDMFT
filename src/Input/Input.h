@@ -294,6 +294,7 @@ class Input {
   // tighten it (more vectors, slower, closer to exact) without a rebuild.
   // Only meaningful when CHOLESKY is TRUE.
   double cholesky_threshold() const { return cholesky_threshold_; }
+  double gaunt_compression_threshold() const { return gaunt_compression_threshold_; }
   // Optional; defaults to TRUE. Only meaningful when CHOLESKY is TRUE: selects how the pivoted
   // Cholesky decomposition reads its Coulomb pair matrix (Utils/Cholesky_Decomposition.h's
   // PairMatrixSource). TRUE: every quadruplet is evaluated ON DEMAND, as the decomposition needs
@@ -749,6 +750,7 @@ class Input {
   bool cholesky_ = false;
   bool cholesky_explicit_ = false;  // TRUE iff the keyword literally appeared in the input
   double cholesky_threshold_ = 1e-10;
+  double gaunt_compression_threshold_ = 1e-12;  // GAUNT_COMPRESSION_THRESHOLD: relative eigenvalue cutoff of the RI Gaunt factors (0 = off)
   bool on_demand_eri_ = true;
   bool scf_direct_4c_ = false;
   bool scf_direct_4c_explicit_ = false;        // TRUE iff the keyword literally appeared in the input

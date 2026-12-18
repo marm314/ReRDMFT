@@ -5099,6 +5099,7 @@ int main(int argc, char** argv) {
           if (input.gaunt())
             ri_direct_source_r.eri3_LS = rerdmft::riThreeCenterTensorMixed(large_basis.functions(), small_basis.functions(),
                                                                            ri_aux_basis_r, ri_metric_x_r);
+          if (input.gaunt()) rerdmft::compressGauntFactors(ri_direct_source_r.eri3_LS, input.gaunt_compression_threshold());
           ri_direct_source_r.v_total = v_total;
           ri_direct_source_r.s_full = s_full;
           ri_direct_source_r.x_full = x_full;
@@ -6265,6 +6266,7 @@ int main(int argc, char** argv) {
         if (input.gaunt())
           ri_direct_source.eri3_LS = rerdmft::riThreeCenterTensorMixed(large_basis.functions(), small_basis.functions(),
                                                                        ri_aux_basis, ri_metric_x);
+        if (input.gaunt()) rerdmft::compressGauntFactors(ri_direct_source.eri3_LS, input.gaunt_compression_threshold());
         ri_direct_source.v_total = v_total;
         // s_full/x_full: the SAME RKB-basis metric/canonical-orthogonalization the SCF loop
         // itself already builds and uses every iteration to diagonalize the Fock matrix -- reused

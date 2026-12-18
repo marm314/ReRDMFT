@@ -53,6 +53,11 @@ struct GauntFactors {
   std::size_t nl = 0, ns = 0;
   bool valid() const { return x_fac.rows() > 0; }
 };
+// Rank compression of real Gaunt factors: T = X^T X is unchanged on the retained space when X is replaced by X' = Q_r^T X, Q_r the
+// eigenvectors of the Gram matrix X X^T with eigenvalue > rel_tol * lambda_max (an orthogonal row rotation, so the dropped part of T has
+// norm sqrt(sum of the dropped eigenvalues)). Every consumer (SCF Fock, RI-MO rows: 3 channels per factor) shrinks with the row count.
+// Returns the new number of rows.
+std::size_t compressGauntFactors(Matrix<double>& x_fac, double rel_tol);
 // Pivoted (incomplete) Cholesky of the Gaunt pair matrix T(mu a|nu b) = (chi_mu s_a | chi_nu s_b), evaluated ON DEMAND (diagonal
 // first, then one row per accepted pivot: (rank+1)*nl*ns two-electron quadruplets, never the (nl*ns)^2 matrix). Stops when the largest
 // remaining diagonal falls below `threshold`.

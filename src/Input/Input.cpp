@@ -312,6 +312,12 @@ void Input::read(const std::string& filename) {
       precondition_small_overlap_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "READ_RESTART") {
       read_restart_ = parseBool(iss, line_number, keyword);
+    } else if (keyword == "GAUNT_COMPRESSION_THRESHOLD") {
+      gaunt_compression_threshold_ = parseDouble(iss, line_number, keyword);
+      if (!(gaunt_compression_threshold_ >= 0.0)) {
+        throw std::runtime_error("Input error at line " + std::to_string(line_number) +
+                                  ": GAUNT_COMPRESSION_THRESHOLD must be non-negative");
+      }
     } else if (keyword == "CHOLESKY_THRESHOLD") {
       cholesky_threshold_ = parseDouble(iss, line_number, keyword);
       if (!(cholesky_threshold_ > 0.0)) {
@@ -925,6 +931,7 @@ void Input::print(std::ostream& out) const {
   line("CARTESIAN") << flag(cartesian_) << "\n";
   line("PRECONDITION_SMALL_OVERLAP") << flag(precondition_small_overlap_) << "\n";
   line("CHOLESKY_THRESHOLD") << cholesky_threshold_ << "\n";
+  line("GAUNT_COMPRESSION_THRESHOLD") << gaunt_compression_threshold_ << "\n";
   line("READ_RESTART") << flag(read_restart_) << "\n";
   line("FUNCTIONAL") << functional_ << (has_functional_ ? "" : " (default; not set in input)")
                       << "\n";

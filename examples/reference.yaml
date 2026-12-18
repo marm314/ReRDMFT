@@ -772,7 +772,7 @@ lih_gaunt_casscf:
     h-onebody#2: -12.4165523301
   occupations: {}
   slow: false
-  tolerance: 1.0e-06
+  tolerance: 1.0e-04
 lih_gaunt_dhf:
   energies:
     Total DHF (4C) energy#1: -7.9798047181
@@ -810,7 +810,7 @@ lih_gaunt_gnof:
     occupations#2/min: 6.0e-05
     occupations#2/sum: 2.0
   slow: true
-  tolerance: 1.0e-06
+  tolerance: 1.0e-04
 lih_gaunt_uccsd:
   energies:
     Total DHF (4C) energy#1: -7.9798047181

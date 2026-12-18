@@ -71,6 +71,7 @@ Case-insensitive, one per line, optional `=` (`DEBUG TRUE` = `DEBUG=TRUE`);
 | `AUX_BASIS_TYPE` | string | `PAUTO` | RI auxiliary basis recipe: `PAUTO` (all shell pairs) or `AUTO` (self-products). |
 | `CHOLESKY` | bool | `FALSE` | Hold the integrals as Cholesky vectors (SCF, MO integrals, `FULL_OPTIMIZATION`). |
 | `CHOLESKY_THRESHOLD` | double | `1e-10` | Decomposition cutoff. |
+| `GAUNT_COMPRESSION_THRESHOLD` | double | `1e-12` | With `GAUNT` and `USE_RI`, relative eigenvalue cutoff for compressing the Gaunt factors (`0` = off). |
 | `ON_DEMAND_ERI` | bool | `TRUE` | With `CHOLESKY`: evaluate AO quadruplets on demand (O(n^2) memory). |
 | `SCF_DIRECT_4C` | bool | `TRUE` for `C4_SPINOR` unless `READ_RESTART`/`DEBUG`/`HESSIAN_MEAN_FIELD`/`USE_RI` | `C4_SPINOR`: integral-direct SCF, O(n^2) memory. |
 | `FUNCTIONAL_POS_CHO_4C` | bool | `TRUE` for `C4_SPINOR` + `FUNCTIONAL` | With `CHOLESKY`: build the positive-energy MO Cholesky vectors in one fused pass (only acts when the full AO vector set is not otherwise built). |

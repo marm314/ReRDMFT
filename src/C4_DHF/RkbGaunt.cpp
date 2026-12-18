@@ -156,6 +156,31 @@ GauntFactors buildGauntFactors(const std::vector<BasisFunction>& large_basis, co
   return g;
 }
 
+std::size_t compressGauntFactors(Matrix<double>& x_fac, double rel_tol) {
+  const std::size_t n_fac = x_fac.rows(), width = x_fac.cols();
+  if (n_fac == 0 || rel_tol <= 0.0) return n_fac;
+  Matrix<double> gram(n_fac, n_fac);
+  cblas_dsyrk(CblasRowMajor, CblasUpper, CblasNoTrans, static_cast<int>(n_fac), static_cast<int>(width), 1.0, x_fac.data(),
+              static_cast<int>(width), 0.0, gram.data(), static_cast<int>(n_fac));
+  for (std::size_t i = 0; i < n_fac; ++i)
+    for (std::size_t j = 0; j < i; ++j) gram(i, j) = gram(j, i);
+  const auto eig = diagonalizeSymmetric(gram);  // ascending
+  const double lmax = eig.eigenvalues.back();
+  std::size_t first = 0;
+  while (first < n_fac && eig.eigenvalues[first] <= rel_tol * lmax) ++first;
+  const std::size_t keep = n_fac - first;
+  if (keep == n_fac) return n_fac;
+  // X' = Q_r^T X (keep x width), Q_r = last `keep` eigenvector columns.
+  Matrix<double> q_r(n_fac, keep);
+  for (std::size_t i = 0; i < n_fac; ++i)
+    for (std::size_t c = 0; c < keep; ++c) q_r(i, c) = eig.eigenvectors(i, first + c);
+  Matrix<double> out(keep, width);
+  cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, static_cast<int>(keep), static_cast<int>(width), static_cast<int>(n_fac), 1.0,
+              q_r.data(), static_cast<int>(keep), x_fac.data(), static_cast<int>(width), 0.0, out.data(), static_cast<int>(width));
+  x_fac = std::move(out);
+  return keep;
+}
+
 Matrix<std::complex<double>> rkbGauntPairVectors(const Matrix<double>& x_fac, const Matrix<std::complex<double>>& c_ukb,
                                                   std::size_t nl, std::size_t ns, std::size_t first, std::size_t count) {
   const std::size_t n = c_ukb.cols();
