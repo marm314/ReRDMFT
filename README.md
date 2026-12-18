@@ -48,7 +48,7 @@ Case-insensitive, one per line, optional `=` (`DEBUG TRUE` = `DEBUG=TRUE`);
 | `X2C` | bool | `FALSE` | Run the X2C-HF SCF (see *X2C*). |
 | `X2C_NORM` | bool | `TRUE` | `X2C`: renormalized X2C-1e core `R†hR`; `FALSE` uses the raw `h` with the large-component overlap. |
 | `C4_SPINOR` | bool | `FALSE` | Run the 4-component DHF SCF (`C4_DHF`), Kramers-restricted, even `NELEC`. |
-| `GAUNT` | bool | `FALSE` | Add the Gaunt interaction (Dirac-Coulomb-Gaunt) to the `C4_SPINOR` electron repulsion; works with every integral representation and stage; the final energy reports split Vee into Coulomb and Gaunt parts. |
+| `GAUNT` | bool | `FALSE` | Add the Gaunt interaction (Dirac-Coulomb-Gaunt) to the `C4_SPINOR` electron repulsion; works with every integral representation and stage; the final energy reports split Vee into Coulomb and Gaunt parts; with `CC_RDM_2RDM`, `CASSCF_RDM` or `FUNCTIONAL_RDM` also writes `<base>_GAU_gaunt.dm2` (RHO2_OPS `Vee` = Vee (Gaunt)). |
 | `CARTESIAN` | bool | `TRUE` | `NON_REL` only: Cartesian (`TRUE`) or spherical AOs; `X2C`/`C4_SPINOR` are always spherical. |
 | `SPEED_OF_LIGHT` | double | CODATA | Speed of light (a.u.). |
 | `DIIS` | bool | `TRUE` | Pulay DIIS in every SCF loop; `FALSE` = linear density mixing. |
@@ -84,6 +84,8 @@ Case-insensitive, one per line, optional `=` (`DEBUG TRUE` = `DEBUG=TRUE`);
 | `CASSCF` | bool | `FALSE` | CAS-SCF (`src/MCSCF`) after `NON_REL`/`X2C`/`C4_SPINOR`: determinant CI, ADAM orbital rotations; 4C uses positive-energy spinors only. |
 | `CASCI` | bool | `FALSE` | With `CASSCF`: only the first CI solve, orbitals fixed. |
 | `CASSCF_4C_NEG` | bool | `FALSE` | With `CASSCF` + `C4_SPINOR`: min-max stage after the no-pair CASSCF (ADAM descent-ascent; report only). |
+| `HF_RDM` | bool | `FALSE` | Write the HF/DHF 1-/2-RDM right after the SCF (`NON_REL`, `X2C`, `C4_SPINOR`): `hf_<input>_<level>_MO.*` and `_GAU.*` (formats of `CC_RDM`; with `GAUNT` also `_GAU_gaunt.dm2`). |
+| `HF_RDM_THRESHOLD`, `_GAUSSIAN`, `_MAXMEM`, `_CNORM1` | mixed | `1e-10`, `TRUE`, `4`, `FALSE` | As the `CC_RDM_*` settings. |
 | `CASSCF_RDM` | bool | `FALSE` | Write the CASSCF 1-/2-RDM: `cas_<input>_<level>_MO.*` and `_GAU.*` (formats of `CC_RDM`). |
 | `CASSCF_RDM_THRESHOLD`, `_GAUSSIAN`, `_MAXMEM`, `_CNORM1` | mixed | `1e-10`, `TRUE`, `4`, `FALSE` | As the `CC_RDM_*` settings. |
 | `CASSCF_ELECTRONS` | int | required | Active electrons (even); the core is the lowest `NELEC - CASSCF_ELECTRONS` spinors. |
@@ -178,6 +180,7 @@ Examples: `examples/casscf_lih.inp`, `casscf_lih_dissociated_core.inp`, `casscf_
 | `USE_RI` + `DEBUG`/`HESSIAN_MEAN_FIELD` | They need a dense tensor. |
 | `USE_RI` + explicit `SCF_DIRECT_4C` or `FUNCTIONAL_DIRECT_4C` | Mutually exclusive kernels. |
 | `CC_RDM` without `UCCSD` | Built from the UCCSD amplitudes. |
+| `HF_RDM` + `READ_RESTART`, or `HF_RDM_*` without `HF_RDM TRUE` | No fresh SCF to write from / nothing to configure. |
 | `CC_RELAXED_1RDM` without `CC_RDM` | Error: the relaxation adds the Z-vector response to the Lambda 1-RDM. |
 | `UCCSD` without an SCF method, or + `READ_RESTART` | Needs a fresh SCF reference. |
 | `GAUNT` without `C4_SPINOR` | The Gaunt interaction only exists at the 4-component level. |

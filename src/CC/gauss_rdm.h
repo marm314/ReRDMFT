@@ -34,6 +34,7 @@ struct GaussRdmSettings {
   double threshold = 1e-10;        // stored 2-RDM values below this are not written
   double max_memory_gb = 4.0;      // budget for the block buffers of the transform
   bool unnormalized_primitives = false;  // true: D contains the primitive normalization (RHO2_OPS keyword $CNORM1)
+  std::string gaunt_dm2_path;      // non-empty (4-component spinors, GAUNT): writeGaussRdm also writes the Gaunt 2-RDM there, see writeGaussGauntRdm
 };
 
 struct GaussRdmResult {
@@ -43,6 +44,8 @@ struct GaussRdmResult {
   double trace_dm2 = 0.0;               // sum D_{mu nu lambda sigma} S_{mu lambda} S_{nu sigma} (= N(N-1)), over the stored elements
   double max_imag = 0.0;                // largest imaginary part of a fully symmetrized element (should vanish)
   double vee_primitives = std::numeric_limits<double>::quiet_NaN();  // 1/2 sum D (mu lambda|nu sigma) with primitive integrals (RERDMFT_CC_RDM_GAU_CHECK)
+  std::size_t n_dm2_gaunt = 0;          // records of the Gaunt 2-RDM file (0 = not written)
+  double vee_gaunt_primitives = std::numeric_limits<double>::quiet_NaN();  // Vee (Gaunt) = 1/2 sum D^Gaunt (mu lambda|nu sigma) (RERDMFT_CC_RDM_GAU_CHECK)
   int passes = 0;                       // sweeps over the MO-basis 2-RDM
   double seconds = 0.0;
 };
@@ -62,6 +65,16 @@ using GammaSlabFn = std::function<void(std::size_t p, GaussScalar* out)>;
 // D_{pqrs} multiplies chi_p(r1) chi_q(r2) chi_r(r1) chi_s(r2); sum D S S = N(N-1).
 GaussRdmResult writeGaussRdm(const CartesianSpinors& spinors, const Matrix<GaussScalar>& gamma1, std::size_t n_spinors,
                              const GammaSlabFn& slab, const GaussRdmSettings& settings, std::ostream& log);
+
+// The Gaunt 2-RDM (4-component spinors only), written to settings.dm2_path in the record format of writeGaussRdm over the same
+// primitives (the .basis file of writeGaussRdm). It is the 2-RDM of the effective operator 1/r_12 that reproduces the Gaunt interaction
+// -alpha_1.alpha_2 / r_12, so RHO2_OPS evaluates the Gaunt part of V_ee ("Vee") and its intracule from it exactly as for the Coulomb 2-RDM:
+//   D^G_{mu nu lambda sigma} = - sum_k sum_pqrs Gamma_pqrs A_k(mu,lambda;p,r) A_k(nu,sigma;q,s),
+//   A_k(mu,lambda;p,r) = conj(psi_p^L)(mu) sigma_k psi_r^S(lambda) + conj(psi_p^S)(mu) sigma_k psi_r^L(lambda)   (alpha_k = [[0,sigma_k],[sigma_k,0]]),
+// i.e. only primitive pairs of one Large and one Small primitive per electron; the spin sum is 2 d(s,t')d(s',t) - d(s,s')d(t,t')
+// (the table of diracintface's $gaunt). The trace is not N(N-1); sum D^G (mu lambda|nu sigma)/2 = Vee (Gaunt).
+GaussRdmResult writeGaussGauntRdm(const CartesianSpinors& spinors, std::size_t n_spinors, const GammaSlabFn& slab,
+                                  const GaussRdmSettings& settings, std::ostream& log);
 
 // Only the 1-RDM: writes `dm1_path` (and, with write_basis, settings.basis_path) (same format and primitive ordering as writeGaussRdm, whose .basis file it matches) for the
 // 1-RDM gamma1; returns the number of records and sum gamma S in result.n_dm1 / trace_dm1.

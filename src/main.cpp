@@ -2748,6 +2748,7 @@ void runUccsdStage(const std::string& label, const rerdmft::Input& input, const 
     rdm.gauss_settings.basis_path = base + "_GAU.basis";
     rdm.gauss_settings.dm1_path = base + "_GAU.dm1";
     rdm.gauss_settings.dm2_path = base + "_GAU.dm2";
+    if (input.gaunt()) rdm.gauss_settings.gaunt_dm2_path = base + "_GAU_gaunt.dm2";  // 2-RDM of the effective operator giving Vee (Gaunt) in RHO2_OPS
     rdm.gauss_settings.threshold = input.cc_rdm_threshold();
     rdm.gauss_settings.max_memory_gb = input.cc_rdm_maxmem();
     rdm.gauss_settings.unnormalized_primitives = input.cc_rdm_cnorm1();
@@ -2774,6 +2775,7 @@ struct RdmRequest {
   std::function<std::optional<rerdmft::CartesianSpinors>(const rerdmft::Matrix<std::complex<double>>&)> spinors;
   double threshold = 1e-10, max_memory_gb = 4.0;
   bool unnormalized_primitives = false;
+  bool gaunt = false;  // GAUNT: also write <base>_GAU_gaunt.dm2 (the Gaunt 2-RDM, see writeGaussGauntRdm)
 };
 
 // Writes the molecular-basis files, and the Gaussian-basis files when the request can build the spinors, for a prepared RdmSource.
@@ -2781,7 +2783,7 @@ void writeRdmOutputs(const RdmRequest& req, const rerdmft::RdmSource& src, const
                      std::ostream& log) {
   log << "\n  Density matrices (" << req.base << "_MO.dm1/.dm2 : " << src.n << " spinors, record format of CC_RDM):\n";
   const auto mo = rerdmft::writeMoRdmFiles(src, req.base + "_MO.dm1", req.base + "_MO.dm2", req.threshold, log);
-  rerdmft::printEnergyLine(log, 2, "h-onebody from the 1-RDM file", mo.e_onebody);
+  if (src.h.rows() > 0) rerdmft::printEnergyLine(log, 2, "h-onebody from the 1-RDM file", mo.e_onebody);
   if (!req.spinors) return;
   try {
     const auto cs = req.spinors(total_rotation);
@@ -2790,6 +2792,7 @@ void writeRdmOutputs(const RdmRequest& req, const rerdmft::RdmSource& src, const
     gs.basis_path = req.base + "_GAU.basis";
     gs.dm1_path = req.base + "_GAU.dm1";
     gs.dm2_path = req.base + "_GAU.dm2";
+    if (req.gaunt) gs.gaunt_dm2_path = req.base + "_GAU_gaunt.dm2";
     gs.threshold = req.threshold;
     gs.max_memory_gb = req.max_memory_gb;
     gs.unnormalized_primitives = req.unnormalized_primitives;
@@ -2797,6 +2800,10 @@ void writeRdmOutputs(const RdmRequest& req, const rerdmft::RdmSource& src, const
     log << "  Gaussian-basis files written: " << gs.basis_path << ", " << gs.dm1_path << ", " << gs.dm2_path << " (" << gr.n_primitives
         << " primitives; trace gamma = " << std::fixed << std::setprecision(8) << gr.trace_dm1 << ", trace Gamma = " << gr.trace_dm2
         << ")\n" << std::defaultfloat << std::setprecision(6);
+    if (gr.n_dm2_gaunt > 0) {
+      log << "  Gaunt 2-RDM written to " << gs.gaunt_dm2_path << " (" << gr.n_dm2_gaunt << " elements; RHO2_OPS 'Vee' = Vee (Gaunt))\n";
+      if (!std::isnan(gr.vee_gaunt_primitives)) rerdmft::printEnergyLine(log, 4, "Vee (Gaunt), primitive check", gr.vee_gaunt_primitives);
+    }
   } catch (const std::exception& e) {
     log << "  Gaussian-basis density matrix files FAILED: " << e.what() << "\n";
   }
@@ -2810,8 +2817,38 @@ RdmRequest makeRdmRequest(const rerdmft::Input& input, const std::string& base, 
   req.threshold = input.functional_rdm_threshold();
   req.max_memory_gb = input.functional_rdm_maxmem();
   req.unnormalized_primitives = input.functional_rdm_cnorm1();
+  req.gaunt = input.gaunt();
   if (input.functional_rdm_gaussian()) req.spinors = std::move(spinors);
   return req;
+}
+
+// HF_RDM: the Hartree-Fock (DHF) 1-/2-RDM of the `n` occupied spinors of the converged SCF, right after it:
+// gamma = 1, Gamma_pqrs = <a+_p a+_q a_s a_r> = d_pr d_qs - d_ps d_qr. `spinors` expands them over the Cartesian AOs (Gaussian-basis files).
+void writeHartreeFockRdm(const rerdmft::Input& input, const std::string& base, std::size_t n,
+                         std::function<std::optional<rerdmft::CartesianSpinors>()> spinors, std::ostream& log) {
+  RdmRequest req;
+  req.base = base;
+  for (std::size_t k = 0; k < n; ++k) req.glob.push_back(k);
+  req.threshold = input.hf_rdm_threshold();
+  req.max_memory_gb = input.hf_rdm_maxmem();
+  req.unnormalized_primitives = input.hf_rdm_cnorm1();
+  req.gaunt = input.gaunt();
+  if (input.hf_rdm_gaussian())
+    req.spinors = [spinors](const rerdmft::Matrix<std::complex<double>>&) { return spinors(); };
+  rerdmft::RdmSource src;
+  src.n = n;
+  src.gamma1 = rerdmft::Matrix<std::complex<double>>(n, n, std::complex<double>(0.0));
+  for (std::size_t p = 0; p < n; ++p) src.gamma1(p, p) = 1.0;
+  src.slab = [n](std::size_t p, std::complex<double>* out) {
+    std::fill(out, out + n * n * n, std::complex<double>(0.0));
+    for (std::size_t q = 0; q < n; ++q) {
+      if (q == p) continue;
+      out[(q * n + p) * n + q] = 1.0;   // r = p, s = q
+      out[(q * n + q) * n + p] = -1.0;  // r = q, s = p
+    }
+  };
+  log << "\n  Hartree-Fock density matrices (HF_RDM):";
+  writeRdmOutputs(req, src, rerdmft::Matrix<std::complex<double>>(), log);
 }
 
 // FUNCTIONAL_RDM: the RDMFT functional's 1-/2-RDM in its natural orbitals from the stored ansatz (RestartCapture::rdm_*): gamma = diag(n),
@@ -5382,6 +5419,18 @@ int main(int argc, char** argv) {
         writeNonRelAimpac(input, input_path, nonrel_hf_result.c_matrix, hf_cap, large_basis.functions(), nonrel_transform,
                           nonrel_hf_result.nuclear_repulsion_energy, nonrel_restart_log, /*hf=*/true);
       }
+      if (input.hf_rdm()) {  // HF 1-/2-RDM straight after the SCF: the N/2 occupied orbitals, alpha then beta
+        const std::size_t n_hf = nonrel_hf_result.c_matrix.cols(), n_pairs_hf = input.n_electrons() / 2;
+        std::vector<std::size_t> hf_glob;
+        for (std::size_t k = 0; k < n_pairs_hf; ++k) hf_glob.push_back(k);
+        for (std::size_t k = 0; k < n_pairs_hf; ++k) hf_glob.push_back(n_hf + k);
+        writeHartreeFockRdm(input, rdmBasePath("hf", input_path, "nonrel"), hf_glob.size(),
+                            [&]() -> std::optional<rerdmft::CartesianSpinors> {
+                              return buildNonRelCartesianSpinors(large_basis.functions(), nonrel_hf_result.c_matrix, input.cartesian(),
+                                                                 nonrel_transform, hf_glob);
+                            },
+                            nonrel_restart_log);
+      }
 
       // FUNCTIONAL_INIT: the orbitals (and orbital energies) the FUNCTIONAL stage starts from. SCF (default): the
       // converged HF orbitals. CORE: the eigenvectors of the core Hamiltonian diagonalized above. The SCF itself
@@ -5495,6 +5544,7 @@ int main(int argc, char** argv) {
           rdm_req.threshold = input.casscf_rdm_threshold();
           rdm_req.max_memory_gb = input.casscf_rdm_maxmem();
           rdm_req.unnormalized_primitives = input.casscf_rdm_cnorm1();
+          rdm_req.gaunt = input.gaunt();
           if (input.casscf_rdm_gaussian())
             rdm_req.spinors = [&](const rerdmft::Matrix<std::complex<double>>& u) -> std::optional<rerdmft::CartesianSpinors> {
               rerdmft::Matrix<double> ur(n_spatial, n_spatial, 0.0);
@@ -5989,6 +6039,7 @@ int main(int argc, char** argv) {
           rdm_req.threshold = input.casscf_rdm_threshold();
           rdm_req.max_memory_gb = input.casscf_rdm_maxmem();
           rdm_req.unnormalized_primitives = input.casscf_rdm_cnorm1();
+          rdm_req.gaunt = input.gaunt();
           if (input.casscf_rdm_gaussian())
             rdm_req.spinors = [&](const rerdmft::Matrix<std::complex<double>>& u) -> std::optional<rerdmft::CartesianSpinors> {
               return buildX2cCartesianSpinors(large_basis.functions(), large_transform_final,
@@ -6112,6 +6163,16 @@ int main(int argc, char** argv) {
                        hartreeFockAimpacCapture(c_hf_wfn.cols(), 0, input.n_electrons(), x2c_hf_result.electronic_energy),
                        large_basis.functions(), large_transform_final, x2c_hf_result.nuclear_repulsion_energy,
                        x2c_restart_log, /*hf=*/true);
+      }
+      if (input.hf_rdm()) {  // X2C-HF 1-/2-RDM straight after the SCF: the first N spinors are occupied
+        const auto& c_hf_rdm = x2c_core_start ? x2c_scf_c : x2c_hf_result.c_matrix;
+        std::vector<std::size_t> hf_glob;
+        for (std::size_t k = 0; k < static_cast<std::size_t>(input.n_electrons()); ++k) hf_glob.push_back(k);
+        writeHartreeFockRdm(input, rdmBasePath("hf", input_path, "x2c"), hf_glob.size(),
+                            [&]() -> std::optional<rerdmft::CartesianSpinors> {
+                              return buildX2cCartesianSpinors(large_basis.functions(), large_transform_final, c_hf_rdm, hf_glob);
+                            },
+                            x2c_restart_log);
       }
       if (x2c_core_start && input.aimpac()) {  // the core-Hamiltonian state's own WFN file (core_<input>_x2c.wfn)
         double e_core = 0.0;
@@ -6637,6 +6698,7 @@ int main(int argc, char** argv) {
           rdm_req.threshold = input.casscf_rdm_threshold();
           rdm_req.max_memory_gb = input.casscf_rdm_maxmem();
           rdm_req.unnormalized_primitives = input.casscf_rdm_cnorm1();
+          rdm_req.gaunt = input.gaunt();
           if (input.casscf_rdm_gaussian())
             rdm_req.spinors = [&](const rerdmft::Matrix<std::complex<double>>& u) -> std::optional<rerdmft::CartesianSpinors> {
               return buildC4CartesianSpinors(large_basis.functions(), small_basis.functions(), large_transform_final, rkb_coefficients,
@@ -6789,6 +6851,17 @@ int main(int argc, char** argv) {
                                                dhf_result.electronic_energy),
                       rerdmft::RestartCapture(), large_basis.functions(), small_basis.functions(), large_transform_final,
                       rkb_coefficients, dhf_result.nuclear_repulsion_energy, c4_restart_log, /*hf=*/true);
+      }
+      if (input.hf_rdm()) {  // DHF 1-/2-RDM straight after the SCF; no-pair: the N occupied spinors above the Dirac sea
+        const rerdmft::Matrix<std::complex<double>> c_hf_rdm = c4_core_start ? x_full * c4_scf_vecs : dhf_result.c_dhf;
+        std::vector<std::size_t> hf_glob;
+        for (std::size_t k = 0; k < static_cast<std::size_t>(input.n_electrons()); ++k) hf_glob.push_back(c_hf_rdm.cols() / 2 + k);
+        writeHartreeFockRdm(input, rdmBasePath("hf", input_path, "4c"), hf_glob.size(),
+                            [&]() -> std::optional<rerdmft::CartesianSpinors> {
+                              return buildC4CartesianSpinors(large_basis.functions(), small_basis.functions(), large_transform_final,
+                                                             rkb_coefficients, c_hf_rdm, hf_glob);
+                            },
+                            c4_restart_log);
       }
       if (c4_core_start && input.aimpac()) {  // the core-Hamiltonian state's own WFN file (core_<input>_4c.wfn)
         const std::size_t n_half = dhf_result.c_dhf.cols() / 2;

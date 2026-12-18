@@ -400,7 +400,184 @@ GaussRdmResult writeGaussRdm(const CartesianSpinors& spinors, const Matrix<Gauss
     w2.close();
   }
   if (check_vee) result.vee_primitives = vee;
+  if (!settings.gaunt_dm2_path.empty() && has_small) {
+    GaussRdmSettings gs = settings;
+    gs.dm2_path = settings.gaunt_dm2_path;
+    const GaussRdmResult g = writeGaussGauntRdm(spinors, n, slab, gs, log);
+    result.n_dm2_gaunt = g.n_dm2;
+    result.vee_gaunt_primitives = g.vee_gaunt_primitives;
+    result.passes += g.passes;
+  }
   result.seconds = elapsed();
+  return result;
+}
+
+GaussRdmResult writeGaussGauntRdm(const CartesianSpinors& spinors, std::size_t n, const GammaSlabFn& slab, const GaussRdmSettings& settings,
+                                  std::ostream& log) {
+  if (spinors.small_basis.empty()) throw std::runtime_error("gauss_rdm: the Gaunt 2-RDM needs 4-component spinors (a Small component)");
+  const auto t_start = Clock::now();
+  GaussRdmResult result;
+  const bool normalize = !settings.unnormalized_primitives;
+
+  // ---- primitives: all of them (Large first, then Small) form ONE global index, as in the .basis file of writeGaussRdm ----
+  const Sector sec_l = buildSector(spinors.large_basis), sec_s = buildSector(spinors.small_basis);
+  const std::size_t PL = sec_l.prims.size(), Pt = PL + sec_s.prims.size();
+  result.n_primitives = Pt;
+  result.n_primitives_large = PL;
+  const Component l_comp[2] = {makeComponent(0, sec_l, spinors.large_alpha, n, normalize), makeComponent(0, sec_l, spinors.large_beta, n, normalize)};
+  const Component s_comp[2] = {makeComponent(1, sec_s, spinors.small_alpha, n, normalize), makeComponent(1, sec_s, spinors.small_beta, n, normalize)};
+
+  // ---- the terms of the Gaunt current: group k = x,y,z; term = (bra coefficients, ket coefficients) over the global primitives ----
+  struct Term { std::vector<cplx> CL, CR; };  // (Pt x n): CL = conj(bra spinor component), CR = sigma_k(s,s') * ket spinor component
+  struct Pauli { int s, sp; cplx v; };
+  const cplx I(0.0, 1.0);
+  const std::vector<std::vector<Pauli>> pauli = {{{0, 1, 1.0}, {1, 0, 1.0}}, {{0, 1, -I}, {1, 0, I}}, {{0, 0, 1.0}, {1, 1, -1.0}}};
+  std::vector<Term> terms;
+  std::vector<std::size_t> group_begin = {0};
+  for (const auto& sig : pauli) {
+    for (const Pauli& pm : sig)
+      for (int order = 0; order < 2; ++order) {  // 0: bra Large / ket Small, 1: bra Small / ket Large
+        const Component& bra = order == 0 ? l_comp[pm.s] : s_comp[pm.s];
+        const Component& ket = order == 0 ? s_comp[pm.sp] : l_comp[pm.sp];
+        const std::size_t bra0 = order == 0 ? 0 : PL, ket0 = order == 0 ? PL : 0;
+        Term t;
+        t.CL.assign(Pt * n, cplx{});
+        t.CR.assign(Pt * n, cplx{});
+        for (std::size_t mu = 0; mu < bra.P; ++mu)
+          for (std::size_t p = 0; p < n; ++p) t.CL[(bra0 + mu) * n + p] = bra.Cc[mu * n + p];
+        for (std::size_t mu = 0; mu < ket.P; ++mu)
+          for (std::size_t p = 0; p < n; ++p) t.CR[(ket0 + mu) * n + p] = pm.v * ket.C[mu * n + p];
+        terms.push_back(std::move(t));
+      }
+    group_begin.push_back(terms.size());
+  }
+  const std::size_t nT = terms.size();
+
+  // ---- optional check: Vee (Gaunt) = 1/2 sum D (mu lambda|nu sigma) with the integrals of the primitives themselves ----
+  const bool check_vee = std::getenv("RERDMFT_CC_RDM_GAU_CHECK") != nullptr;
+  Tensor4<double> prim_eri;
+  double vee = 0.0;
+  if (check_vee) {
+    std::vector<BasisFunction> prim_ao;
+    for (const Sector* sec : {&sec_l, &sec_s})
+      for (const Prim& p : sec->prims) {
+        BasisFunction fn;
+        fn.element = "X";
+        fn.x = p.x; fn.y = p.y; fn.z = p.zc;
+        fn.l = p.lx + p.ly + p.lz;
+        fn.cartesian.lx = p.lx; fn.cartesian.ly = p.ly; fn.cartesian.lz = p.lz;
+        fn.exponents = {p.alpha};
+        fn.coefficients = {(normalize ? p.norm : 1.0) / libcintCommonFac(fn.l)};
+        prim_ao.push_back(fn);
+      }
+    prim_eri = twoElectronIntegrals(prim_ao);
+  }
+
+  // ---- 2-RDM: the algorithm of writeGaussRdm with one global primitive index and the terms above (Y sums the terms of a group, E the groups) ----
+  const std::size_t n2 = n * n, n3 = n2 * n;
+  const double budget = settings.max_memory_gb * 1024.0 * 1024.0 * 1024.0;
+  FortranRecords w2(settings.dm2_path);
+  std::vector<cplx> gbatch, gperm(n3);
+  const std::size_t bp_max = std::max<std::size_t>(1, std::min<std::size_t>(n, 8));
+  gbatch.resize(bp_max * n3);
+  const double per_mu = 16.0 * 2.0 * static_cast<double>(nT) * static_cast<double>(n3);
+  const std::size_t Bm_max = std::max<std::size_t>(1, std::min<std::size_t>(Pt, static_cast<std::size_t>(budget / per_mu)));
+  log << "  Gaussian Gaunt 2-RDM: " << Pt << " primitives, " << nT << " current terms, block of " << Bm_max << " rows, " << (Pt + Bm_max - 1) / Bm_max
+      << " sweep(s) over the MO-basis 2-RDM\n";
+  std::vector<std::vector<cplx>> R(nT), W(nT);
+  for (std::size_t mu0 = 0; mu0 < Pt; mu0 += Bm_max) {
+    const std::size_t Bm = std::min(Bm_max, Pt - mu0);
+    for (std::size_t t = 0; t < nT; ++t) {
+      R[t].assign(Bm * n3, cplx{});
+      W[t].assign(Bm * n * n2, cplx{});
+    }
+    for (std::size_t p0 = 0; p0 < n; p0 += bp_max) {
+      const std::size_t bp = std::min(bp_max, n - p0);
+      for (std::size_t k = 0; k < bp; ++k) slab(p0 + k, &gbatch[k * n3]);
+      for (std::size_t t = 0; t < nT; ++t)  // R[b][(q r s)] += sum_p CL[mu0+b][p] G_p[(q r s)]
+        gemm(CblasNoTrans, CblasNoTrans, Bm, n3, bp, 1.0, &terms[t].CL[mu0 * n + p0], n, gbatch.data(), n3, 1.0, R[t].data(), n3);
+      for (std::size_t k = 0; k < bp; ++k) {
+        const cplx* g = &gbatch[k * n3];
+        for (std::size_t q = 0; q < n; ++q)
+          for (std::size_t r = 0; r < n; ++r)
+            for (std::size_t s = 0; s < n; ++s) gperm[(r * n + q) * n + s] = g[(q * n + r) * n + s];
+        for (std::size_t t = 0; t < nT; ++t)  // W[b][p][(q s)] = sum_r CR[mu0+b][r] G_p[r][(q s)]
+          gemm(CblasNoTrans, CblasNoTrans, Bm, n2, n, 1.0, &terms[t].CR[mu0 * n], n, gperm.data(), n2, 0.0, &W[t][(p0 + k) * n2], n * n2);
+      }
+    }
+    ++result.passes;
+
+    for (std::size_t b = 0; b < Bm; ++b) {
+      const std::size_t mu = mu0 + b;
+      const std::size_t Lr = mu + 1;  // lambda <= mu, nu <= mu, sigma <= nu
+      std::vector<std::vector<cplx>> Yq(3);
+      std::vector<cplx> Y, Rperm(n3);
+      for (int k = 0; k < 3; ++k) {
+        Y.assign(Lr * n2, cplx{});
+        for (std::size_t t = group_begin[k]; t < group_begin[k + 1]; ++t) {
+          const cplx* Rb = &R[t][b * n3];
+          for (std::size_t q = 0; q < n; ++q)
+            for (std::size_t r = 0; r < n; ++r)
+              for (std::size_t s = 0; s < n; ++s) Rperm[(r * n + q) * n + s] = Rb[(q * n + r) * n + s];
+          gemm(CblasNoTrans, CblasNoTrans, Lr, n2, n, 0.5, terms[t].CR.data(), n, Rperm.data(), n2, 1.0, Y.data(), n2);       // 1/2 T1
+          gemm(CblasNoTrans, CblasNoTrans, Lr, n2, n, 0.5, terms[t].CL.data(), n, &W[t][b * n * n2], n2, 1.0, Y.data(), n2);  // 1/2 T2
+        }
+        Yq[k].resize(n * Lr * n);
+        for (std::size_t la = 0; la < Lr; ++la)
+          for (std::size_t q = 0; q < n; ++q)
+            for (std::size_t s = 0; s < n; ++s) Yq[k][(q * Lr + la) * n + s] = Y[(la * n + q) * n + s];
+      }
+
+      const std::size_t nu_total = mu + 1;
+      const std::size_t chunk_budget = std::max<std::size_t>(1, static_cast<std::size_t>((budget / 4.0) / (16.0 * static_cast<double>(Lr) * static_cast<double>(n + Pt))));
+      for (std::size_t nu0 = 0; nu0 < nu_total; nu0 += chunk_budget) {
+        const std::size_t nuc = std::min(chunk_budget, nu_total - nu0);
+        std::vector<cplx> E(nuc * Lr * Pt, cplx{}), Bq(nuc * Lr * n);
+        for (int k = 0; k < 3; ++k)
+          for (std::size_t t = group_begin[k]; t < group_begin[k + 1]; ++t) {
+            gemm(CblasNoTrans, CblasNoTrans, nuc, Lr * n, n, 1.0, &terms[t].CL[nu0 * n], n, Yq[k].data(), Lr * n, 0.0, Bq.data(), Lr * n);
+            gemm(CblasNoTrans, CblasTrans, nuc * Lr, Pt, n, 1.0, Bq.data(), n, terms[t].CR.data(), n, 1.0, E.data(), Pt);
+          }
+        for (std::size_t nn = 0; nn < nuc; ++nn) {
+          const std::size_t nu = nu0 + nn;
+          for (std::size_t la = 0; la < Lr; ++la) {
+            const double m_pr = (la == mu) ? 1.0 : 2.0;
+            const std::int32_t gp = static_cast<std::int32_t>(mu + 1), gr = static_cast<std::int32_t>(la + 1), gq = static_cast<std::int32_t>(nu + 1);
+            for (std::size_t sg = 0; sg <= nu; ++sg) {
+              const cplx e_nu = E[(nn * Lr + la) * Pt + sg];
+              if (sg >= nu0) result.max_imag = std::max(result.max_imag, std::abs(0.5 * (e_nu.imag() + E[((sg - nu0) * Lr + la) * Pt + nu].imag())));
+              const double m_qs = (sg == nu) ? 1.0 : 2.0;
+              const double value = -e_nu.real() * m_pr * m_qs;  // Gaunt = - alpha.alpha / r_12
+              const std::int32_t gs = static_cast<std::int32_t>(sg + 1);
+              const bool partner = !(nu == mu);
+              if (check_vee) vee += 0.5 * value * prim_eri(gp - 1, gr - 1, gq - 1, gs - 1) * (partner ? 2.0 : 1.0);
+              if (std::abs(value) < settings.threshold) continue;
+              const std::int32_t idx[4] = {gp, gq, gr, gs};
+              w2.put(idx, 4, value);
+              ++result.n_dm2;
+              if (partner) {
+                const std::int32_t idx2[4] = {gq, gp, gs, gr};
+                w2.put(idx2, 4, value);
+                ++result.n_dm2;
+              }
+            }
+          }
+        }
+      }
+    }
+    {
+      std::ostringstream line;
+      line << "(CC_RDM Gaussian, Gaunt) rows " << mu0 + 1 << "-" << mu0 + Bm << " of " << Pt << " done";
+      progress(line.str());
+    }
+  }
+  {
+    const std::int32_t zero[4] = {0, 0, 0, 0};
+    w2.put(zero, 4, 0.0);
+    w2.close();
+  }
+  if (check_vee) result.vee_gaunt_primitives = vee;
+  result.seconds = std::chrono::duration<double>(Clock::now() - t_start).count();
   return result;
 }
 

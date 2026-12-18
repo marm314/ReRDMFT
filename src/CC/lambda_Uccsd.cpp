@@ -896,6 +896,13 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
       log << "  basis written to " << settings.gauss_settings.basis_path << "\n";
       log << "  1-RDM written to " << settings.gauss_settings.dm1_path << " (" << gr.n_dm1 << " elements)\n";
       log << "  2-RDM written to " << settings.gauss_settings.dm2_path << " (" << gr.n_dm2 << " elements, " << gr.passes << " sweep(s) over the MO-basis 2-RDM)\n";
+      if (gr.n_dm2_gaunt > 0) {
+        log << "  Gaunt 2-RDM written to " << settings.gauss_settings.gaunt_dm2_path << " (" << gr.n_dm2_gaunt << " elements; RHO2_OPS 'Vee' = Vee (Gaunt))\n";
+        if (!std::isnan(gr.vee_gaunt_primitives)) {
+          printEnergyLine(log, 4, "Vee (Gaunt), primitive check", gr.vee_gaunt_primitives);
+          printScientificLine(log, 4, "Difference to Vee (Gaunt)", gr.vee_gaunt_primitives - (e2.real() - e2c.real()), " Hartree");
+        }
+      }
       log << "  Gaussian-basis checks: sum gamma S = " << std::fixed << std::setprecision(10) << gr.trace_dm1 << " (N = " << n_occ_all
           << "),  sum D S S = " << gr.trace_dm2 << " (N(N-1) = " << static_cast<double>(n_occ_all) * (static_cast<double>(n_occ_all) - 1.0)
           << "),  max |Im D_sym| = " << std::scientific << std::setprecision(2) << gr.max_imag << "\n";
@@ -903,8 +910,9 @@ CcRdmResult runUccsdRdm(const Matrix<CcScalar>& h_mo, const CcIntegrals& ints, c
       {
         log << "  [check] V_ee from the primitive-basis 2-RDM and primitive integrals:\n";
         printEnergyLine(log, 4, "V_ee (primitive basis)", gr.vee_primitives);
-        printEnergyLine(log, 4, "V_ee (MO basis)", e2.real());
-        printScientificLine(log, 4, "Difference", gr.vee_primitives - e2.real(), " Hartree");
+        const double vee_mo = ints_c ? e2c.real() : e2.real();  // GAUNT: the Coulomb 2-RDM file carries Vee (Coulomb) only
+        printEnergyLine(log, 4, ints_c ? "V_ee (Coulomb, MO basis)" : "V_ee (MO basis)", vee_mo);
+        printScientificLine(log, 4, "Difference", gr.vee_primitives - vee_mo, " Hartree");
       }
       log << "  CC_RDM (Gaussian basis) total time " << std::fixed << std::setprecision(1) << gr.seconds << " s\n";
     } catch (const std::exception& ex) {

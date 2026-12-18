@@ -170,6 +170,13 @@ class Input {
   // CASSCF_RDM TRUE: write the CASSCF 1-/2-RDM files (molecular and Gaussian basis, same formats as CC_RDM).
   // FUNCTIONAL_RDM TRUE: the same for a FUNCTIONAL's RDMFT 1-/2-RDM.
   bool casscf_rdm() const { return casscf_rdm_; }
+  // HF_RDM TRUE (NON_REL / X2C / C4_SPINOR): write the Hartree-Fock (DHF) 1-/2-RDM right after the SCF, files hf_<input>_<level>_MO.* and _GAU.*
+  // (and _GAU_gaunt.dm2 with GAUNT); the settings mean what CASSCF_RDM_THRESHOLD/_GAUSSIAN/_MAXMEM/_CNORM1 mean.
+  bool hf_rdm() const { return hf_rdm_; }
+  double hf_rdm_threshold() const { return hf_rdm_threshold_; }
+  bool hf_rdm_gaussian() const { return hf_rdm_gaussian_; }
+  double hf_rdm_maxmem() const { return hf_rdm_maxmem_; }
+  bool hf_rdm_cnorm1() const { return hf_rdm_cnorm1_; }
   bool functional_rdm() const { return functional_rdm_; }
   // Output settings of the two RDM writers (same meaning and defaults as CC_RDM_THRESHOLD/_GAUSSIAN/_MAXMEM/_CNORM1, which are UCCSD's).
   double casscf_rdm_threshold() const { return casscf_rdm_threshold_; }
@@ -714,6 +721,8 @@ class Input {
   bool casci_ = false;
   bool casscf_4c_neg_ = false;
   bool casscf_rdm_ = false;
+  bool hf_rdm_ = false, hf_rdm_gaussian_ = true, hf_rdm_cnorm1_ = false, hf_rdm_options_set_ = false;
+  double hf_rdm_threshold_ = 1e-10, hf_rdm_maxmem_ = 4.0;
   bool functional_rdm_ = false;
   double casscf_rdm_threshold_ = 1e-10, functional_rdm_threshold_ = 1e-10;
   bool casscf_rdm_gaussian_ = true, functional_rdm_gaussian_ = true;

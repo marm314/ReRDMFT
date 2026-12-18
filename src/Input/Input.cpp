@@ -165,6 +165,22 @@ void Input::read(const std::string& filename) {
       casscf_4c_neg_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "CASCI") {
       casci_ = parseBool(iss, line_number, keyword);
+    } else if (keyword == "HF_RDM") {
+      hf_rdm_ = parseBool(iss, line_number, keyword);
+    } else if (keyword == "HF_RDM_THRESHOLD") {
+      hf_rdm_threshold_ = parseDouble(iss, line_number, keyword);
+      if (!(hf_rdm_threshold_ >= 0.0)) throw std::runtime_error("line " + std::to_string(line_number) + ": HF_RDM_THRESHOLD must be non-negative");
+      hf_rdm_options_set_ = true;
+    } else if (keyword == "HF_RDM_GAUSSIAN") {
+      hf_rdm_gaussian_ = parseBool(iss, line_number, keyword);
+      hf_rdm_options_set_ = true;
+    } else if (keyword == "HF_RDM_MAXMEM") {
+      hf_rdm_maxmem_ = parseDouble(iss, line_number, keyword);
+      if (!(hf_rdm_maxmem_ > 0.0)) throw std::runtime_error("line " + std::to_string(line_number) + ": HF_RDM_MAXMEM must be positive");
+      hf_rdm_options_set_ = true;
+    } else if (keyword == "HF_RDM_CNORM1") {
+      hf_rdm_cnorm1_ = parseBool(iss, line_number, keyword);
+      hf_rdm_options_set_ = true;
     } else if (keyword == "CASSCF_RDM") {
       casscf_rdm_ = parseBool(iss, line_number, keyword);
     } else if (keyword == "FUNCTIONAL_RDM") {
@@ -686,6 +702,8 @@ void Input::read(const std::string& filename) {
       throw std::runtime_error("UCCSD TRUE with READ_RESTART TRUE is not supported (UCCSD runs on a converged SCF reference)");
     }
   }
+  if (hf_rdm_options_set_ && !hf_rdm_) throw std::runtime_error("HF_RDM_* settings require HF_RDM TRUE");
+  if (hf_rdm_ && read_restart_) throw std::runtime_error("HF_RDM with READ_RESTART TRUE is not supported (the HF density comes from the SCF)");
   if (casscf_rdm_options_set_ && !casscf_rdm_) throw std::runtime_error("CASSCF_RDM_* settings require CASSCF_RDM TRUE");
   if (functional_rdm_options_set_ && !functional_rdm_) throw std::runtime_error("FUNCTIONAL_RDM_* settings require FUNCTIONAL_RDM TRUE");
   if (casscf_rdm_ && !casscf_) throw std::runtime_error("CASSCF_RDM TRUE requires CASSCF TRUE");
@@ -883,6 +901,11 @@ void Input::print(std::ostream& out) const {
   line("CASSCF") << flag(casscf_) << "\n";
   line("CASSCF_4C_NEG") << flag(casscf_4c_neg_) << "\n";
   line("CASCI") << flag(casci_) << "\n";
+  line("HF_RDM") << flag(hf_rdm_) << "\n";
+  line("HF_RDM_THRESHOLD") << hf_rdm_threshold_ << "\n";
+  line("HF_RDM_GAUSSIAN") << flag(hf_rdm_gaussian_) << "\n";
+  line("HF_RDM_MAXMEM") << hf_rdm_maxmem_ << "\n";
+  line("HF_RDM_CNORM1") << flag(hf_rdm_cnorm1_) << "\n";
   line("CASSCF_RDM") << flag(casscf_rdm_) << "\n";
   line("CASSCF_RDM_THRESHOLD") << casscf_rdm_threshold_ << "\n";
   line("CASSCF_RDM_GAUSSIAN") << flag(casscf_rdm_gaussian_) << "\n";
